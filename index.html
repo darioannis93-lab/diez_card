@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1">
+<meta name="theme-color" content="#0f1117">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Portafoglio">
+<meta name="description" content="Portafoglio del collezionismo: carte, box sealed, magazine e videogiochi.">
+<title>Portafoglio Collezionismo</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="apple-touch-icon" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" sizes="512x512" href="icon-512.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+
+  <!-- ===== sidebar (desktop) ===== -->
+  <aside class="sidebar">
+    <div class="logo">
+      <div class="logo-icon">🃏</div>
+      <h1>Portafoglio<span>Collezionismo</span></h1>
+    </div>
+    <button class="nav-btn active" data-page="dash"><span class="ic">📊</span><span>Dashboard</span></button>
+    <button class="nav-btn" data-page="portfolio"><span class="ic">💼</span><span>Portafoglio</span></button>
+    <button class="nav-btn" data-page="moves"><span class="ic">🧾</span><span>Movimenti</span></button>
+    <button class="nav-btn" data-page="data"><span class="ic">⚙️</span><span>Dati e backup</span></button>
+    <div class="sidebar-foot">v2 · dati salvati<br>solo su questo dispositivo</div>
+  </aside>
+
+  <main class="main">
+
+    <!-- ================= DASHBOARD ================= -->
+    <section class="page active" id="page-dash">
+      <div class="page-head">
+        <div><h2>Dashboard</h2><p>Andamento del portafoglio in tempo reale</p></div>
+        <div class="head-actions"><button class="btn btn-primary" onclick="openItem()">＋ Nuovo acquisto</button></div>
+      </div>
+      <div class="stats" id="statsBox"></div>
+      <div class="card"><h3>Allocazione per macromondo <small>valore di mercato</small></h3><div id="allocBox"></div></div>
+      <div class="card"><h3>Macromondi <small>tocca per aprire</small></h3><div id="worldRows"></div></div>
+      <div class="grid2">
+        <div class="card"><h3>📈 Migliori 5 in portafoglio</h3><div id="topRows"></div></div>
+        <div class="card"><h3>📉 Peggiori 5 in portafoglio</h3><div id="botRows"></div></div>
+      </div>
+      <div class="card"><h3>Ultimi movimenti <small>6 recenti</small></h3><div id="recentRows"></div></div>
+    </section>
+
+    <!-- ================= PORTAFOGLIO ================= -->
+    <section class="page" id="page-portfolio">
+      <div class="page-head">
+        <div><h2>Portafoglio</h2><p id="pfCount">—</p></div>
+        <div class="head-actions"><button class="btn btn-primary" id="openItemBtn">＋ Acquisto</button></div>
+      </div>
+
+      <div class="chips" id="chips"></div>
+
+      <div class="tabs" id="statusTabs">
+        <button class="tab active" data-tab="open">📥 In portafoglio</button>
+        <button class="tab" data-tab="sold">📤 Venduti</button>
+      </div>
+
+      <!-- filtri: in portafoglio -->
+      <div class="filters" id="filtersOpen">
+        <div class="search-box"><span class="s-ic">🔍</span><input id="pfSearch" placeholder="Cerca per nome o nota…" autocomplete="off"></div>
+        <select id="sortSel" title="Ordina">
+          <option value="date_desc">Data acquisto ↓</option>
+          <option value="date_asc">Data acquisto ↑</option>
+          <option value="value_desc">Valore attuale ↓</option>
+          <option value="value_asc">Valore attuale ↑</option>
+          <option value="pl_desc">P/L totale ↓</option>
+          <option value="pl_asc">P/L totale ↑</option>
+          <option value="pct_desc">Rendimento % ↓</option>
+          <option value="qty_desc">Pezzi ↓</option>
+          <option value="name_asc">Nome A-Z</option>
+        </select>
+        <div class="date-range">
+          <input type="date" id="openFrom" title="Acquistati dal"><span>→</span><input type="date" id="openTo" title="Acquistati al">
+        </div>
+      </div>
+
+      <!-- filtri: venduti -->
+      <div class="filters" id="filtersSold" style="display:none">
+        <div class="search-box"><span class="s-ic">🔍</span><input id="soldSearch2" placeholder="Cerca per nome o nota…" autocomplete="off" oninput="document.getElementById('pfSearch').value=this.value;renderPortfolio()"></div>
+        <div class="date-range">
+          <input type="date" id="soldFrom" title="Venduti dal"><span>→</span><input type="date" id="soldTo" title="Venduti al">
+        </div>
+      </div>
+
+      <div class="hint" id="pfHint"></div>
+      <div id="pfTotals"></div>
+      <div class="tbl-wrap"><div id="pfRows"></div></div>
+    </section>
+
+    <!-- ================= MOVIMENTI ================= -->
+    <section class="page" id="page-moves">
+      <div class="page-head">
+        <div><h2>Movimenti</h2><p id="mvCount">—</p></div>
+        <div class="head-actions"><button class="btn btn-ghost" onclick="exportCSV()">⬇ CSV</button></div>
+      </div>
+      <div class="filters">
+        <div class="search-box"><span class="s-ic">🔍</span><input id="mvSearch" placeholder="Cerca per oggetto o nota…" autocomplete="off"></div>
+        <select id="mvType"><option value="">Acquisti e vendite</option><option value="acquisto">Solo acquisti</option><option value="vendita">Solo vendite</option></select>
+        <select id="mvWorld"><option value="">Tutti i macromondi</option></select>
+        <div class="date-range"><input type="date" id="mvFrom" title="Movimenti dal"><span>→</span><input type="date" id="mvTo" title="Movimenti al"></div>
+      </div>
+      <div class="hint" id="mvHint"></div>
+      <div id="mvTotals"></div>
+      <div class="tbl-wrap"><div id="mvRows"></div></div>
+    </section>
+
+    <!-- ================= DATI ================= -->
+    <section class="page" id="page-data">
+      <div class="page-head"><div><h2>Dati e backup</h2><p>Tutto resta sul tuo dispositivo: nessun account, nessun server</p></div></div>
+      <div id="dataStats"></div>
+
+      <div class="install-box" id="iosNote">
+        <b>📲 Installa questa app su iPhone</b>
+        <ol>
+          <li>Apri la pagina in <b>Safari</b> (indirizzo HTTPS)</li>
+          <li>Tocca <b>Condividi</b> <kbd>⇪</kbd> in basso nella barra</li>
+          <li>Tocca <b>Aggiungi alla schermata Home</b> → <b>Aggiungi</b></li>
+          <li>Avviala dall'icona: si apre a schermo intero e funziona <b>anche offline</b></li>
+        </ol>
+      </div>
+
+      <div class="card">
+        <div class="setting-row">
+          <div class="tx"><b>⬇ Esporta backup completo</b><small>JSON con tutti gli oggetti, le vendite e le foto</small></div>
+          <button class="btn btn-ghost" onclick="exportData(true)">Esporta</button>
+        </div>
+        <div class="setting-row">
+          <div class="tx"><b>⬇ Backup leggero</b><small>Senza foto: comodo da inviare via email</small></div>
+          <button class="btn btn-ghost" onclick="exportData(false)">Esporta</button>
+        </div>
+        <div class="setting-row">
+          <div class="tx"><b>⬇ Esporta CSV</b><small>Apribile con Excel / Numbers / Fogli Google</small></div>
+          <button class="btn btn-ghost" onclick="exportCSV()">CSV</button>
+        </div>
+        <div class="setting-row">
+          <div class="tx"><b>⬆ Importa backup</b><small>Ripristina un file JSON (sostituendo i dati attuali)</small></div>
+          <button class="btn btn-ghost" onclick="document.getElementById('importFile').click()">Importa</button>
+        </div>
+        <div class="setting-row">
+          <div class="tx"><b>🗑 Svuota tutto</b><small>Elimina oggetti, vendite e foto</small></div>
+          <button class="btn btn-danger" onclick="resetAll()">Svuota</button>
+        </div>
+        <div class="setting-row">
+          <div class="tx"><b>📲 Installa app</b><small>Aggiunge l'icona alla schermata Home (Android/Chrome)</small></div>
+          <button class="btn btn-primary" id="installBtn" style="display:none" onclick="installApp()">Installa</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Come funziona il calcolo</h3>
+        <div style="font-size:13px;color:var(--muted);line-height:1.85">
+          <div><b style="color:var(--text)">Costo unitario</b> = prezzo d'acquisto + costo di gradazione</div>
+          <div><b style="color:var(--text)">Capitale</b> = costo unitario × pezzi acquistati</div>
+          <div><b style="color:var(--text)">P/L non realizzato</b> = (valore attuale × pezzi rimasti) − capitale residuo</div>
+          <div><b style="color:var(--text)">P/L realizzato</b> = (prezzo vendita − costo unitario) × pezzi venduti</div>
+          <div><b style="color:var(--text)">P/L complessivo</b> = non realizzato + realizzato</div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- ===== bottom nav (mobile) ===== -->
+<nav class="bottom-nav">
+  <button class="active" data-page="dash"><span class="ic">📊</span>Dashboard</button>
+  <button data-page="portfolio"><span class="ic">💼</span>Portafoglio</button>
+  <button data-page="moves"><span class="ic">🧾</span>Movimenti</button>
+  <button data-page="data"><span class="ic">⚙️</span>Dati</button>
+</nav>
+
+<!-- ============ MODAL OGGETTO ============ -->
+<div class="modal-back" id="itemModal">
+  <div class="modal">
+    <div class="modal-head">
+      <div><h3 id="itemTitle">Nuovo acquisto</h3><div class="sub" id="itemSub">Registra un pezzo del tuo portafoglio</div></div>
+      <button class="modal-close" type="button" onclick="closeModal('itemModal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <form id="itemForm" onsubmit="return saveItem(event)">
+        <input type="hidden" id="editItemId">
+        <div class="f-grid">
+          <div class="f-group full"><label>Macromondo *</label><select id="iWorld"></select></div>
+          <div class="f-group full"><label>Nome oggetto *</label><input id="iName" placeholder="Es. Charizard Base Set / Box Lorcana / Retro Gamer 42 / Zelda Ocarina"></div>
+          <div class="f-group"><label>Data acquisto</label><input type="date" id="iDate"></div>
+          <div class="f-group"><label>Pezzi</label><input id="iQty" type="number" min="1" step="1" value="1" inputmode="numeric"></div>
+          <div class="f-group"><label>Prezzo acquisto (€ cad.) *</label><input id="iPrice" placeholder="0,00" inputmode="decimal"></div>
+          <div class="f-group"><label>Costo gradazione (€ cad.)</label><input id="iGrade" placeholder="0,00" inputmode="decimal"><div class="tip">PSA / BGC / CGC: entra nel capitale</div></div>
+          <div class="f-group full"><label>Valore attuale (€ cad.)</label><input id="iValue" placeholder="0,00" inputmode="decimal"><div class="tip">Aggiornalo quando si muove il mercato: da qui nasce il P/L non realizzato</div></div>
+          <div class="f-group full"><label>Note aggiuntive</label><textarea id="iNotes" placeholder="Serie, condition, provenienza, marketplace, numero certificato…"></textarea></div>
+          <div class="f-group full" id="photoWrap"><label>Foto</label>
+            <div class="gal" id="gallery"></div>
+            <div class="photo-note" id="photoHint"></div>
+          </div>
+        </div>
+        <div class="preview" id="itemPreview"></div>
+        <div class="modal-foot" style="border:none;padding:18px 0 0">
+          <button type="button" class="btn btn-ghost" onclick="closeModal('itemModal')">Annulla</button>
+          <button type="submit" class="btn btn-primary">💾 Salva</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ============ MODAL VENDITA ============ -->
+<div class="modal-back" id="sellModal">
+  <div class="modal">
+    <div class="modal-head">
+      <div><h3 id="sellTitle">Vendi</h3><div class="sub" id="sellSub"></div></div>
+      <button class="modal-close" type="button" onclick="closeModal('sellModal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <form id="sellForm" onsubmit="return saveSell(event)">
+        <div class="f-grid">
+          <div class="f-group full"><div class="tip" id="sellAvail" style="font-size:13px;color:var(--gold);font-weight:700"></div></div>
+          <div class="f-group"><label>Data vendita *</label><input type="date" id="sDate"></div>
+          <div class="f-group"><label>Pezzi da vendere *</label><input id="sQty" type="number" min="1" step="1" inputmode="numeric"></div>
+          <div class="f-group full"><label>Prezzo vendita (€ cad.) *</label><input id="sPrice" placeholder="0,00" inputmode="decimal"></div>
+          <div class="f-group full"><label>Note</label><input id="sNotes" placeholder="Es. eBay, vendita in fiera, acquirente…"></div>
+        </div>
+        <div class="preview" id="sellPreview"></div>
+        <div class="modal-foot" style="border:none;padding:18px 0 0">
+          <button type="button" class="btn btn-ghost" onclick="closeModal('sellModal')">Annulla</button>
+          <button type="submit" class="btn btn-sell" style="background:linear-gradient(135deg,#00b894,#00d4a6);color:#04150f">📤 Registra vendita</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ============ MODAL VALORE ============ -->
+<div class="modal-back" id="valueModal">
+  <div class="modal">
+    <div class="modal-head">
+      <div><h3 id="valTitle">Aggiorna valore</h3><div class="sub" id="valSub"></div></div>
+      <button class="modal-close" type="button" onclick="closeModal('valueModal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <form id="valueForm" onsubmit="return saveValue(event)">
+        <div class="f-grid">
+          <div class="f-group"><label>Nuovo valore (€ cad.) *</label><input id="vValue" placeholder="0,00" inputmode="decimal"></div>
+          <div class="f-group"><label>Data valutazione</label><input type="date" id="vDate"></div>
+        </div>
+        <div class="preview" id="valPreview"></div>
+        <div class="modal-foot" style="border:none;padding:18px 0 0">
+          <button type="button" class="btn btn-ghost" onclick="closeModal('valueModal')">Annulla</button>
+          <button type="submit" class="btn btn-primary">💶 Aggiorna</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ============ LIGHTBOX FOTO ============ -->
+<div class="lightbox" id="lightbox">
+  <div class="lb-top">
+    <span id="lbCounter"></span>
+    <button class="modal-close" type="button" onclick="closeLightbox()">✕</button>
+  </div>
+  <div class="lb-img"><img id="lbImg" alt="Foto oggetto"></div>
+  <div class="lb-bar">
+    <button class="btn btn-ghost" type="button" onclick="lbStep(-1)">←</button>
+    <button class="btn btn-danger" type="button" onclick="lbDelete()">🗑 Elimina foto</button>
+    <button class="btn btn-ghost" type="button" onclick="lbStep(1)">→</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<input type="file" id="photoFile" accept="image/*" multiple style="display:none">
+<input type="file" id="importFile" accept="application/json,.json" style="display:none" onchange="importData(event)">
+<script src="app.js"></script>
+</body>
+</html>

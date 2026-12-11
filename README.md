@@ -1,0 +1,133 @@
+# Portafoglio Collezionismo — app v2 (PWA)
+
+App da installare sull'iPhone (e da usare anche al PC) per gestire il portafoglio di
+collezionismo su **4 macromondi**:
+
+| Icona | Macromondo | `key` interna |
+|---|---|---|
+| 🃏 | Carte | `carte` |
+| 📦 | Box Sealed | `box` |
+| 📰 | Magazine | `magaz` |
+| 🎮 | Videogiochi | `games` |
+
+Nessun account, nessun server, nessun costo: **tutti i dati restano sul dispositivo**.
+
+---
+
+## 1. Avviarla in locale (sviluppo / prova)
+
+```bash
+cd portafoglio-app
+python3 -m http.server 8848        # oppure: npx serve .
+```
+
+Poi apri <http://127.0.0.1:8848>.  
+⚠️ Non aprirla con doppio click su `index.html` (`file://`): in quel modo il service
+worker e l'installazione non funzionano.
+
+## 2. Installarla sull'iPhone (senza App Store)
+
+Serve un indirizzo **HTTPS** (iOS richiede HTTPS per installare e per l'offline).
+Due strade gratuite:
+
+**A. GitHub Pages** (consigliata)
+```bash
+git init && git add . && git commit -m "app"
+gh repo create portafoglio-app --public --source=. --push
+# Settings → Pages → Branch: main / root → Save
+```
+Dopo un minuto l'app è su `https://<tuo-utente>.github.io/portafoglio-app/`.
+
+**Alternative equivalenti:** Netlify Drop (trascini la cartella), Cloudflare Pages,
+o il tuo NAS/VPS con certificato TLS.
+
+**B. Installazione vera e propria**
+1. Apri l'indirizzo HTTPS in **Safari** (non in Chrome/Firefox: solo Safari installa).
+2. Tocca **Condividi** → **Aggiungi alla schermata Home** → **Aggiungi**.
+3. Avviala dall'icona: si apre a schermo intero, senza barra del browser, e funziona
+   **anche offline** (i dati sono già sul dispositivo).
+
+Su Android/Chrome appare il pulsante **Installa** nella pagina *Dati*.
+
+> **Nota importante:** i dati vivono nella memoria del browser di quel dispositivo e di
+> quell'indirizzo. Se cambi telefono, browser o host, devi **esportare il backup** e
+> reimportarlo. L'app non sincronizza nulla sul cloud (per scelta).
+
+## 3. Come si usa
+
+- **Dashboard** — capitale, valore, P/L non realizzato / realizzato / totale,
+  allocazione per macromondo, migliori e peggiori 5, ultimi movimenti.
+  Toccare un macromondo apre il Portafoglio già filtrato.
+- **Portafoglio** — chip dei macromondi + due schede:
+  - **📥 In portafoglio**: ricerca, ordinamento (data, valore, P/L, rendimento, pezzi, nome)
+    e **filtro per data d'acquisto** (`dal → a`).
+  - **📤 Venduti**: ogni riga è un **lotto di vendita** (data, pezzi, prezzo, incasso,
+    P/L realizzato) con **filtro per data di vendita**.
+- **Movimenti** — registro unico di acquisti e vendite, filtrabile per testo, tipo,
+  macromondo e intervallo date; esportabile in CSV.
+- **Dati** — backup, import, CSV, svuota tutto, istruzioni di installazione.
+
+### Campi di un acquisto
+nome · data acquisto · pezzi · foto (più di una, dalla fotocamera o dalla galleria) ·
+prezzo d'acquisto (€ cad.) · costo gradazione (€ cad.) · valore attuale (€ cad.) · note.
+
+### Calcoli
+```
+costo unitario      = prezzo d'acquisto + costo gradazione
+capitale            = costo unitario × pezzi acquistati
+P/L non realizzato  = (valore attuale × pezzi rimasti) − capitale residuo
+P/L realizzato      = (prezzo vendita − costo unitario) × pezzi venduti
+P/L complessivo     = non realizzato + realizzato        ← il "calcolatore"
+```
+
+### Vendite parziali
+Puoi vendere anche solo una parte dei pezzi: l'oggetto resta in portafoglio con la
+quantità residua (badge **vendita parziale**), il capitale si riduce in proporzione e
+il lotto venduto finisce nella scheda **Venduti**. A esaurimento la riga diventa
+**venduto**. Una vendita con pezzi superiori al residuo viene bloccata.
+
+## 4. Dove sono i dati
+
+| Cosa | Dove |
+|---|---|
+| Oggetti + vendite | `localStorage` → chiave `portafoglioApp_v2` |
+| Foto (originali compressi + miniature) | IndexedDB → DB `portafoglioFotoDB`, store `photos` |
+| Dati della vecchia app | `localStorage` → `cardPortfolio_v1`, **migrati automaticamente** al primo avvio |
+
+Le foto vengono compresse (lato lungo 1280 px + miniatura 240 px, JPEG qualità 0.72)
+prima di essere salvate: circa 10–20 KB a foto.
+
+## 5. Backup
+
+- **Backup completo (JSON con foto)** → *Dati → Esporta*: è il file da conservare.
+- **Backup leggero (senza foto)** → comodo da mandarsi via email.
+- **CSV** → si apre con Excel / Numbers / Fogli Google (punto e virgola + BOM UTF-8).
+- **Ripristino** → *Dati → Importa backup*: sostituisce i dati attuali e reimporta le foto.
+
+## 6. File del progetto
+
+```
+index.html      struttura delle 4 pagine, modali, lightbox
+styles.css      tema dark, layout mobile-first, tabelle adattive
+app.js          logica: dati, calcoli P/L, foto, filtri, export/import
+sw.js           service worker (offline + aggiornamento in background)
+manifest.json   nome, colori, icone per l'installazione
+make-icons.js   genera le icone PNG:  node make-icons.js
+icon-192.png / icon-512.png / icon-maskable-512.png / apple-touch-icon.png
+```
+
+Nessuna dipendenza esterna: tutto vanilla JS, funziona anche senza connessione.
+
+## 7. Verifiche fatte
+
+`node --check` su `app.js` e `sw.js`; test in Chromium su viewport iPhone 16 (393×852)
+e desktop: creazione/modifica oggetti, vendita parziale e totale, filtri data su
+acquisti e vendite, calcolo P/L, caricamento/lettura/eliminazione foto (IndexedDB +
+lightbox), export JSON → import (roundtrip con foto), export CSV, migrazione `v1`.
+
+## 8. Limiti noti
+
+- I dati non si sincronizzano tra dispositivi: si passa dal backup JSON.
+- iOS può svuotare la memoria del browser dopo molto tempo o con poca spazio libero:
+  **tieni un backup esportato** (magari una volta al mese).
+- Le vendite non hanno un proprio campo foto (le foto restano sull'oggetto).

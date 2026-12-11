@@ -1,0 +1,2 @@
+# Disattiva Jekyll: GitHub Pages serve i file statici così come sono.
+# (Serve ai tool di build: senza questo file alcune cartelle/file con "_" vengono ignorati.)

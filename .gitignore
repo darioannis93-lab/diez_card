@@ -1,0 +1,17 @@
+# sistema
+.DS_Store
+Thumbs.db
+
+# dipendenze / build (nessuna in realtà: l'app è vanilla JS)
+node_modules/
+package-lock.json
+
+# backup esportati dall'app (contengono i TUOI dati: mai nel repo)
+*.json.bak
+export-*.json
+portafoglio-*.json
+portafoglio-*.csv
+
+# editor
+.vscode/
+.idea/
