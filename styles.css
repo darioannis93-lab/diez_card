@@ -101,14 +101,44 @@ a{color:var(--blue)}
 .dot{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:6px;vertical-align:middle}
 
 /* ---------- chip mondo + tab ---------- */
-.chips{display:flex;gap:9px;overflow-x:auto;padding-bottom:4px;margin-bottom:14px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
-.chips::-webkit-scrollbar{display:none}
-.chip{display:flex;align-items:center;gap:8px;padding:10px 15px;border-radius:12px;background:var(--surface);
-  border:1px solid var(--border);font-size:13.5px;font-weight:700;color:var(--muted);white-space:nowrap;transition:.18s;flex-shrink:0}
-.chip:hover{color:var(--text);border-color:#3a415a}
-.chip .n{font-size:11px;font-weight:800;background:var(--surface2);padding:1px 8px;border-radius:20px}
-.chip.active{background:linear-gradient(135deg,rgba(124,92,255,.24),rgba(79,139,255,.12));color:#fff;border-color:rgba(124,92,255,.45)}
-.chip.active .n{background:rgba(124,92,255,.35);color:#fff}
+/* i macromondi sono ora le .wcard (vedi blocco sopra): le vecchie chip non servono più */
+
+/* ---------- macromondi: card grandi con colore proprio ---------- */
+.w-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:2px 0 9px}
+.w-head b{font-size:11px;letter-spacing:1.4px;text-transform:uppercase;color:var(--muted)}
+.w-head small{font-size:11px;color:var(--muted)}
+.wgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:16px}
+.wcard{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:2px;
+  padding:14px 15px 13px;border-radius:17px;background:var(--surface);border:1px solid var(--border);
+  text-align:left;overflow:hidden;transition:.2s;min-height:96px}
+.wcard::before{content:'';position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--wc);opacity:.5;transition:.2s}
+.wcard .wi{font-size:25px;line-height:1.1;filter:saturate(1.15)}
+.wcard .wt{font-size:15.5px;font-weight:800;letter-spacing:.1px;margin-top:3px}
+.wcard .wn{font-size:11.5px;font-weight:700;color:var(--muted)}
+.wcard .wv{font-size:12.5px;font-weight:800;color:var(--wc);font-variant-numeric:tabular-nums;margin-top:2px}
+.wcard:active{transform:scale(.98)}
+.wcard.active{border-color:var(--wc);background:linear-gradient(155deg,var(--wbg),var(--surface) 72%);
+  box-shadow:0 10px 26px -14px var(--wc)}
+.wcard.active::before{opacity:1;width:6px}
+.wcard.active .wn{color:var(--text)}
+.wcard.active::after{content:'●';position:absolute;right:12px;top:10px;font-size:11px;color:var(--wc)}
+
+/* il Portafoglio respira: titoli, tab, filtri e totali più leggibili */
+#page-portfolio .page-head{margin-bottom:15px}
+#page-portfolio .page-head h2{font-size:28px}
+#page-portfolio .tabs{max-width:none;margin-bottom:16px}
+#page-portfolio .tab{padding:12px 14px;font-size:14px}
+#page-portfolio .gbar{margin-bottom:16px}
+#page-portfolio .filters{margin-bottom:16px}
+#page-portfolio .search-box input{padding:13px 14px 13px 41px;font-size:14.5px}
+#page-portfolio .filters select,#page-portfolio .filters input[type=date]{padding:12px 13px;font-size:13.5px}
+#page-portfolio .stat .val{white-space:normal}
+@media (max-width:420px){
+  .wgrid{gap:9px}
+  .wcard{padding:13px 13px 12px;min-height:92px}
+  .wcard .wt{font-size:15px}
+}
+@media (min-width:760px){ .wgrid{grid-template-columns:repeat(4,minmax(0,1fr))} }
 
 /* ---------- gruppi carte (sottocartelle) ---------- */
 .gbar{display:flex;flex-direction:column;gap:9px;margin:-4px 0 14px}
@@ -238,11 +268,13 @@ tbody.tr:hover,tr.tr:hover,.tr.body:hover{background:var(--surface2)}
 .lb-bar{display:flex;justify-content:center;gap:10px;padding-top:12px}
 
 /* toast */
-.toast{position:fixed;bottom:calc(var(--nav-h) + var(--safe-b) + 14px);left:50%;transform:translateX(-50%) translateY(90px);
+.toast{position:fixed;bottom:calc(var(--nav-h) + var(--safe-b) + 14px);left:50%;transform:translateX(-50%) translateY(20px);
   background:#1e2a24;border:1px solid rgba(0,212,166,.5);color:var(--accent2);padding:12px 22px;border-radius:12px;
-  font-weight:700;font-size:13.5px;box-shadow:var(--shadow);transition:.35s cubic-bezier(.2,1.3,.4,1);z-index:400;pointer-events:none;
-  max-width:calc(100vw - 32px);text-align:center}
-.toast.show{transform:translateX(-50%) translateY(0)}
+  font-weight:700;font-size:13.5px;box-shadow:var(--shadow);z-index:400;pointer-events:none;
+  max-width:calc(100vw - 32px);text-align:center;opacity:0;visibility:hidden;
+  transition:transform .3s cubic-bezier(.2,1.3,.4,1),opacity .22s ease,visibility 0s linear .22s}
+.toast.show{transform:translateX(-50%) translateY(0);opacity:1;visibility:visible;
+  transition:transform .3s cubic-bezier(.2,1.3,.4,1),opacity .22s ease}
 .toast.err{background:#2b1a20;border-color:rgba(255,92,122,.5);color:#ff9ab0}
 
 /* dati / settings */
@@ -320,3 +352,14 @@ kbd{background:var(--surface2);border:1px solid var(--border);border-radius:6px;
 .sec-acts{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}
 .sec-acts .btn{flex:1;justify-content:center;min-width:150px}
 @media(prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+/* ---------- esporto solo vendite ---------- */
+.sx-quick{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:11px}
+.sx-quick button{padding:7px 12px;border-radius:20px;background:var(--surface2);border:1px solid var(--border);
+  font-size:12px;font-weight:700;color:var(--muted);transition:.16s}
+.sx-quick button.on{background:linear-gradient(135deg,rgba(124,92,255,.26),rgba(79,139,255,.12));
+  color:#fff;border-color:rgba(124,92,255,.5)}
+.sx-count{font-size:12.5px;color:var(--muted);margin-bottom:12px}
+.sx-count b{color:var(--text);font-size:14px}
+.sx-btns{display:flex;gap:9px;flex-wrap:wrap}
+.sx-tip{font-size:11.5px;color:var(--muted);line-height:1.7;margin-top:12px}

@@ -13,7 +13,7 @@ const WORLDS = {
 const WK = Object.keys(WORLDS);
 const LS_KEY   = 'portafoglioApp_v2';
 const LS_OLD   = 'cardPortfolio_v1';   // vecchio archivio da migrare
-const APP_VER  = '2.2.0';
+const APP_VER  = '2.3.0';
 
 let state = { items: [], sales: [], groups: [] };
 
@@ -73,7 +73,7 @@ const plClass = n => n>0 ? 'pos' : n<0 ? 'neg' : '';
 function toast(msg, isErr){
   const t = el('toast');
   t.textContent = msg; t.className = 'toast show' + (isErr ? ' err' : '');
-  clearTimeout(t._t); t._t = setTimeout(()=>{ t.className = 'toast'; }, 2600);
+  clearTimeout(t._t); t._t = setTimeout(()=>{ t.className = 'toast'; }, 2000);   // sparisce da sola in 2 s
 }
 
 /* ================= ARCHIVIO FOTO + COPIA AUTOMATICA (IndexedDB) ================= */
@@ -529,11 +529,18 @@ function ledger(){
 }
 
 /* ================= RENDER: PORTAFOGLIO ================= */
+/* colore del macromondo in rgba, per lo sfondo della card attiva */
+function hexA(hex, a){ const n = parseInt(hex.slice(1),16); return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${a})`; }
 function renderChips(){
   el('chips').innerHTML = WK.map(w=>{
-    const n = state.items.filter(i=>i.world===w && statsOf(i).remain>0).length;
-    return `<button class="chip ${ui.world===w?'active':''}" data-world="${w}" onclick="setWorld('${w}')">
-      ${WORLDS[w].icon} ${WORLDS[w].label}<span class="n">${n}</span></button>`;
+    const open = state.items.filter(i=>i.world===w && statsOf(i).remain>0);
+    const a = agg(open), n = open.length;
+    return `<button class="wcard ${ui.world===w?'active':''}" data-world="${w}" onclick="setWorld('${w}')"
+        style="--wc:${WORLDS[w].color};--wbg:${hexA(WORLDS[w].color,.18)}" aria-pressed="${ui.world===w}">
+      <span class="wi">${WORLDS[w].icon}</span>
+      <span class="wt">${WORLDS[w].label}</span>
+      <span class="wn">${qta(n,'oggetto','oggetti')} in portafoglio</span>
+      <span class="wv">${n?eur0(a.value):'—'}</span></button>`;
   }).join('');
 }
 function thumbCell(i){
@@ -717,18 +724,26 @@ function renderMoves(){
 
 /* ================= RENDER: DATI ================= */
 async function renderData(){
+  renderSalesBox();
   const n = state.items.length, nS = state.sales.length;
   const photoIds = new Set(); state.items.forEach(i=>(i.photos||[]).forEach(p=>photoIds.add(p)));
-  el('dataStats').innerHTML = totalsBar([
+  const bar = totalsBar([
     ['Oggetti', num(n), ''], ['Vendite', num(nS), ''], ['Foto', num(photoIds.size), ''],
     ['Spazio usato', '…', '']
   ]);
+  el('dataStats').innerHTML = bar;
+  /* il valore dello spazio è l'ultima cella: «lastElementChild» da solo prendeva il primo (Oggetti) */
+  const spaceCell = () => { const v = el('dataStats').querySelectorAll('.stat .val'); return v[v.length - 1]; };
   if(navigator.storage && navigator.storage.estimate){
     try{
       const e = await navigator.storage.estimate();
       const mb = (e.usage||0)/1048576;
-      el('dataStats').lastElementChild.querySelector('.val').textContent = mb<1 ? (mb*1024).toFixed(0)+' KB' : mb.toFixed(1)+' MB';
-    }catch(e){ el('dataStats').lastElementChild.querySelector('.val').textContent = 'n/d'; }
+      const c = spaceCell();
+      if(c){
+        c.textContent = mb<1 ? (mb*1024).toFixed(0)+' KB' : mb.toFixed(1)+' MB';
+        if(e.quota) c.title = 'Spazio disponibile sul dispositivo: ' + (e.quota/1048576).toFixed(0) + ' MB';
+      }
+    }catch(e){ const c = spaceCell(); if(c) c.textContent = 'n/d'; }
   }
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   el('iosNote').style.display = standalone ? 'none' : 'block';
@@ -769,7 +784,8 @@ function renderAll(){
 
 /* ================= MODALI ================= */
 function openModal(id){ el(id).classList.add('open'); document.body.style.overflow='hidden'; }
-function closeModal(id){ el(id).classList.remove('open'); document.body.style.overflow=''; }
+function closeModal(id){ el(id).classList.remove('open'); document.body.style.overflow='';
+  if(id === 'itemModal') purgePendingPhotos(); }   // scheda chiusa senza salvare: via le foto in sospeso
 document.querySelectorAll('.modal-back').forEach(m=>m.addEventListener('click', e=>{ if(e.target===m) closeModal(m.id); }));
 document.addEventListener('keydown', e=>{
   if(e.key==='Escape'){
@@ -822,9 +838,10 @@ function openItem(id){
   el('iNotes').value = i.notes||'';
   fillGroupSelect(el('iGroup'), i.group||'');
   syncGroupField();
-  el('photoWrap').style.display = isNew ? 'none' : 'block';
-  el('photoHint').textContent = isNew ? '💾 Salva prima l’oggetto, poi potrai aggiungere le foto.' : '';
-  if(!isNew) renderGallery(i);
+  purgePendingPhotos();                      // niente foto orfane della scheda precedente
+  el('photoWrap').style.display = 'block';
+  el('photoHint').textContent = isNew ? '📷 Puoi metterle già adesso: si collegano a questo oggetto quando salvi.' : '';
+  renderGallery(i);
   updateItemPreview();
   openModal('itemModal');
   if(isNew) setTimeout(()=>el('iName').focus(), 250);
@@ -862,8 +879,14 @@ function saveItem(ev){
     Object.assign(i, d);
     toast('Oggetto aggiornato ✓');
   } else {
-    state.items.push({ id:uid(), photos:[], createdAt:today(), ...d });
-    toast('Acquisto registrato ✓');
+    const novo = { id:uid(), photos:[], createdAt:today(), ...d };
+    if(pendingPhotos.length){                       // le foto scelte nel form si legano all'oggetto
+      novo.photos = pendingPhotos.slice();
+      const sospese = pendingPhotos.slice(); pendingPhotos = [];
+      sospese.forEach(p => idbGet(p).then(r => r && idbPut(p, Object.assign(r, { name:d.name }))).catch(()=>{}));
+    }
+    state.items.push(novo);
+    toast(novo.photos.length ? `Acquisto registrato con ${novo.photos.length} foto ✓` : 'Acquisto registrato ✓');
   }
   state = normalizeState(state);
   saveState(); closeModal('itemModal'); renderAll();
@@ -1001,6 +1024,23 @@ async function photoURL(id, kind='thumb'){
   urlCache.set(key, u);
   return u;
 }
+/* foto aggiunte PRIMA di salvare l'oggetto: restano in sospeso e si collegano al salvataggio;
+   se la scheda viene chiusa senza salvare, le foto sospese si cancellano da sole */
+const PENDING = '__pending';
+let pendingPhotos = [];
+function photoTarget(){
+  const id = el('editItemId').value;
+  if(id) return id;
+  return el('itemModal').classList.contains('open') ? PENDING : null;
+}
+function photoIds(target){ return target === PENDING ? pendingPhotos : ((itemById(target)||{}).photos||[]); }
+function purgePendingPhotos(){
+  if(!pendingPhotos.length) return;
+  const old = pendingPhotos.slice(); pendingPhotos = [];
+  old.forEach(p => { idbDel(p).catch(()=>{}); });
+  revokePhotoUrls(old);
+}
+
 async function hydratePhotos(root){
   if(!root) return;
   const nodes = [...root.querySelectorAll('[data-thumb]')].filter(n=>n.dataset.thumb);
@@ -1012,9 +1052,10 @@ async function hydratePhotos(root){
   }
 }
 function renderGallery(i){
-  const ids = i.photos||[];
-  el('gallery').innerHTML = ids.map((p,idx)=>`<div class="ph" data-full="${p}" onclick="openLightbox('${i.id}',${idx})">
-      <button class="x" onclick="event.stopPropagation();removePhoto('${i.id}','${p}')">✕</button></div>`).join('') +
+  const target = photoTarget() || (i && i.id) || PENDING;
+  const ids = photoIds(target);
+  el('gallery').innerHTML = ids.map((p,idx)=>`<div class="ph" data-full="${p}" onclick="openLightbox('${target}',${idx})">
+      <button class="x" onclick="event.stopPropagation();removePhoto('${target}','${p}')">✕</button></div>`).join('') +
     `<button class="add" type="button" onclick="el('photoCam').click()">📷<small>CAMERA</small></button>
      <button class="add" type="button" onclick="el('photoFile').click()">🖼<small>GALLERIA</small></button>`;
   el('gallery').querySelectorAll('[data-full]').forEach(async n=>{
@@ -1022,20 +1063,25 @@ function renderGallery(i){
     if(u) n.style.backgroundImage = `url(${u})`;
   });
 }
-async function addPhotos(itemId, files){
-  const i = itemById(itemId); if(!i) return;
+async function addPhotos(target, files){
+  const isNew = target === PENDING;
+  const i = isNew ? null : itemById(target);
+  if(!isNew && !i) return;
+  const nome = isNew ? (el('iName').value.trim() || 'nuovo oggetto') : i.name;
+  const list = isNew ? pendingPhotos : (i.photos = i.photos||[]);
   let ok = 0, fail = 0, err = '';
   for(const f of files){
     if(!f.type.startsWith('image/')){ fail++; err = err || 'il file non è un\'immagine'; continue; }
     try{
       const { full, thumb, w, h } = await compressImage(f);
       const id = uid();
-      await idbPut(id, { full, thumb, w, h, size:full.size, name:i.name, at:Date.now() });
-      (i.photos = i.photos||[]).push(id);
+      await idbPut(id, { full, thumb, w, h, size:full.size, name:nome, at:Date.now() });
+      list.push(id);
       ok++;
     }catch(e){ console.warn('foto', e); fail++; err = err || String((e && e.message) || e); }
   }
-  saveState(); renderGallery(i); hydratePhotos(document.querySelector('.modal-back.open'));
+  if(!isNew) saveState();
+  renderGallery(i); hydratePhotos(document.querySelector('.modal-back.open'));
   if(ok) toast(`${ok} foto ${ok===1?'aggiunta':'aggiunte'} ✓` + (fail?` · ${fail} scartate`:''));
   else toast('Foto non salvata: ' + (err || 'formato non leggibile'), true);
 }
@@ -1081,27 +1127,31 @@ function compressImage(file){
 function onPhotoPick(e){
   const files = [...(e.target.files||[])];
   e.target.value = '';
-  const id = el('editItemId').value;
   if(!files.length) return;
-  if(!document.getElementById('itemModal').classList.contains('open') && !id)
-    return toast('Apri la scheda di un oggetto salvato per aggiungere foto', true);
-  if(!id) return toast('Salva prima l’oggetto, poi potrai aggiungere le foto', true);
-  addPhotos(id, files);
+  const target = photoTarget();
+  if(!target) return toast('Apri la scheda di un oggetto per aggiungere foto', true);
+  addPhotos(target, files);
 }
 el('photoFile').addEventListener('change', onPhotoPick);
 if(el('photoCam')) el('photoCam').addEventListener('change', onPhotoPick);
-async function removePhoto(itemId, pid){
-  const i = itemById(itemId); if(!i) return;
-  i.photos = (i.photos||[]).filter(p=>p!==pid);
+async function removePhoto(target, pid){
+  const isNew = target === PENDING;
+  if(isNew) pendingPhotos = pendingPhotos.filter(p=>p!==pid);
+  else{
+    const i = itemById(target); if(!i) return;
+    i.photos = (i.photos||[]).filter(p=>p!==pid);
+    saveState();
+  }
   try{ await idbDel(pid); }catch(e){}
   revokePhotoUrls([pid]);
-  const node = document.querySelector(`.ph[data-full="${pid}"]`); if(node) node.remove();
-  saveState(); renderGallery(i); toast('Foto eliminata');
+  renderGallery(isNew ? null : itemById(target));
+  toast('Foto eliminata');
 }
 let lbIds = [], lbIdx = 0, lbItem = null;
-function openLightbox(itemId, idx){
-  const i = itemById(itemId); if(!i || !(i.photos||[]).length) return;
-  lbItem = itemId; lbIds = i.photos; lbIdx = Math.min(idx, lbIds.length-1);
+function openLightbox(target, idx){
+  const ids = photoIds(target);
+  if(!ids.length) return;
+  lbItem = target; lbIds = ids.slice(); lbIdx = Math.min(idx, lbIds.length-1);
   el('lightbox').classList.add('open'); document.body.style.overflow='hidden';
   showLb();
 }
@@ -1115,8 +1165,7 @@ async function lbDelete(){
   if(!lbIds.length) return;
   const pid = lbIds[lbIdx];
   await removePhoto(lbItem, pid);
-  const i = itemById(lbItem);
-  lbIds = (i && i.photos) ? i.photos : [];
+  lbIds = photoIds(lbItem);
   if(!lbIds.length) return closeLightbox();
   lbIdx = Math.min(lbIdx, lbIds.length-1); showLb();
 }
@@ -1250,6 +1299,7 @@ function resetAll(){
   if(!confirm('CANCELLARE TUTTO?\nOggetti, vendite e foto verranno eliminati definitivamente.\nPrima fai un backup con ⬇ Esporta.')) return;
   if(!confirm('Confermi davvero? Questa azione è irreversibile.')) return;
   state = { items:[], sales:[], groups:[] };
+  pendingPhotos = [];
   localStorage.removeItem(LS_KEY);
   localStorage.removeItem(LS_KEY+':save');
   lastSave = 0; updateSaveBadge();
@@ -1283,6 +1333,292 @@ async function installApp(){
 }
 
 /* ================= AVVIO ================= */
+/* ================= ESPORTO «SOLO VENDITE» — Excel (.xlsx) + PDF da stampare =================
+   Una riga per lotto venduto, di tutti i macromondi. Le librerie esterne non si possono usare
+   (l'app deve funzionare offline da un solo file), quindi xlsx e pdf sono scritti a mano:
+   · xlsx = ZIP senza compressione con foglio OOXML (lo aprono Numbers, Excel, Fogli Google)
+   · pdf  = PDF 1.4 con tabelle impaginate in A4 (si stampa da File ▸ Condividi ▸ Stampa) */
+
+function salesPreset(q){
+  const now = new Date(), y = now.getFullYear(), m = now.getMonth();
+  const map = {
+    month: [new Date(y, m, 1),      new Date(y, m + 1, 0)],          // questo mese
+    prev:  [new Date(y, m - 1, 1),  new Date(y, m, 0)],              // mese scorso
+    q3:    [new Date(y, m - 2, 1),  now],                            // ultimi 3 mesi
+    year:  [new Date(y, 0, 1),      now]                             // quest'anno
+  };
+  return map[q];
+}
+const ymd = v => v.getFullYear() + '-' + String(v.getMonth() + 1).padStart(2, '0') + '-' + String(v.getDate()).padStart(2, '0');
+function salesQuick(q){
+  if(q === 'all'){ el('sxFrom').value = ''; el('sxTo').value = ''; }
+  else { const p = salesPreset(q); if(p){ el('sxFrom').value = ymd(p[0]); el('sxTo').value = ymd(p[1]); } }
+  renderSalesBox();
+}
+/* righe di vendita nell'intervallo (date ISO yyyy-mm-dd, stringhe confrontabili così) */
+function salesList(from, to){
+  const out = [];
+  for(const s of state.sales){
+    const d = s.date || '';
+    if(from && d < from) continue;
+    if(to && d > to) continue;
+    const i = itemById(s.itemId) || {};
+    const w = WORLDS[i.world || s.world];
+    const note = [s.notes, i.notes].map(x => String(x || '').trim()).filter(Boolean).join(' · ');
+    out.push({
+      name: i.name || 'oggetto rimosso',
+      world: w ? w.label : '',
+      buyDate: i.purchaseDate || '',
+      sellDate: d,
+      buyPrice: (+i.price || 0) + (+i.grading || 0),      // quanto è costato (prezzo + gradazione)
+      sellPrice: +s.price || 0,
+      qty: +s.qty || 1,
+      note
+    });
+  }
+  return out.sort((a, b) => a.sellDate < b.sellDate ? -1 : a.sellDate > b.sellDate ? 1 : 0);
+}
+function salesRange(){ return { from: (el('sxFrom') && el('sxFrom').value) || '', to: (el('sxTo') && el('sxTo').value) || '' }; }
+function salesLabel(){
+  const { from, to } = salesRange();
+  if(from && to) return fmtDate(from) + ' → ' + fmtDate(to);
+  if(from) return 'dal ' + fmtDate(from);
+  if(to) return 'fino al ' + fmtDate(to);
+  return 'tutte le vendite';
+}
+function renderSalesBox(){
+  const box = el('sxCount'); if(!box) return;
+  const { from, to } = salesRange();
+  const rows = salesList(from, to);
+  const inc = rows.reduce((t, r) => t + r.sellPrice * r.qty, 0);
+  box.innerHTML = rows.length
+    ? `<b>${qta(rows.length, 'vendita', 'vendite')}</b> · ${salesLabel()} · incasso ${eur(inc)}`
+    : `Nessuna vendita in questo periodo · ${salesLabel()}`;
+  document.querySelectorAll('#sxQuick button').forEach(b => {
+    if(b.dataset.q === 'all'){ b.classList.toggle('on', !from && !to); return; }
+    const p = salesPreset(b.dataset.q);
+    b.classList.toggle('on', !!p && from === ymd(p[0]) && to === ymd(p[1]));
+  });
+}
+async function exportSales(kind){
+  const { from, to } = salesRange();
+  const rows = salesList(from, to);
+  if(!rows.length) return toast('Nessuna vendita da esportare in questo periodo', true);
+  const blob = kind === 'pdf' ? salesPDF(rows, salesLabel()) : salesXLSX(rows, salesLabel());
+  const name = `vendite-${from || 'inizio'}-${to || today()}.${kind === 'pdf' ? 'pdf' : 'xlsx'}`;
+  let res;
+  try{ res = await fileSave(blob, name); }
+  catch(e){ return toast('Esportazione annullata', true); }
+  if(res === 'cancelled') return toast('Esportazione annullata');
+  toast(kind === 'pdf' ? 'PDF vendite ✓ · Salva su File, poi Stampa' : 'Excel vendite ✓ · Salva su File');
+}
+
+/* ---------- xlsx ---------- */
+const xesc = s => String(s ?? '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+function xcol(i){ let s = ''; i++; while(i > 0){ const r = (i - 1) % 26; s = String.fromCharCode(65 + r) + s; i = Math.floor((i - r - 1) / 26); } return s; }
+const xserial = d => { const t = Date.parse(String(d) + 'T00:00:00Z'); return isNaN(t) ? '' : Math.round((t - Date.parse('1899-12-30T00:00:00Z')) / 864e5); };
+/* stili: 0 testo · 1 intestazione · 2 titolo · 3 data · 4 euro · 5 testo a capo · 6/totale grassetto · 7 euro grassetto */
+const XLSX_STYLE = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+  + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+  + '<numFmts count="2"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/><numFmt numFmtId="165" formatCode="#,##0.00\\ \\€"/></numFmts>'
+  + '<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font>'
+  + '<font><b/><sz val="11"/><color rgb="FF1F3864"/><name val="Calibri"/></font>'
+  + '<font><b/><sz val="15"/><color rgb="FF1F3864"/><name val="Calibri"/></font></fonts>'
+  + '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
+  + '<fill><patternFill patternType="solid"><fgColor rgb="FFDCE6F1"/><bgColor indexed="64"/></patternFill></fill></fills>'
+  + '<borders count="2"><border/><border><bottom style="thin"><color rgb="FFB4C6E7"/></bottom></border></borders>'
+  + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+  + '<cellXfs count="8">'
+  + '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+  + '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>'
+  + '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+  + '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center"/></xf>'
+  + '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right"/></xf>'
+  + '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>'
+  + '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+  + '<xf numFmtId="165" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyAlignment="1"><alignment horizontal="right"/></xf>'
+  + '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+
+function xlsxSheet(title, sub, heads, widths, body){
+  const cols = widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('');
+  const last = xcol(heads.length - 1);
+  const cell = (c, ref) => {
+    if(c.t === 'n') return `<c r="${ref}" s="${c.s || 0}"><v>${c.v}</v></c>`;
+    if(c.t === 'd'){ const v = xserial(c.v); return v === '' ? `<c r="${ref}"/>` : `<c r="${ref}" s="${c.s || 3}"><v>${v}</v></c>`; }
+    if(c.v === undefined || c.v === '') return `<c r="${ref}"${c.s ? ` s="${c.s}"` : ''}/>`;   // cella vuota
+    return `<c r="${ref}" s="${c.s || 0}" t="inlineStr"><is><t xml:space="preserve">${xesc(c.v)}</t></is></c>`;
+  };
+  let r = 1;
+  const rowsXml = [];
+  rowsXml.push(`<row r="${r}" ht="22" customHeight="1"><c r="A${r}" s="2" t="inlineStr"><is><t>${xesc(title)}</t></is></c></row>`); r++;
+  rowsXml.push(`<row r="${r}"><c r="A${r}" t="inlineStr"><is><t>${xesc(sub)}</t></is></c></row>`); r++;
+  rowsXml.push(`<row r="${r}" ht="18" customHeight="1">` + heads.map((h, ci) => cell({ v: h, s: 1 }, xcol(ci) + r)).join('') + '</row>'); r++;
+  for(const row of body){
+    rowsXml.push(`<row r="${r}">` + row.map((c, ci) => cell(c, xcol(ci) + r)).join('') + '</row>'); r++;
+  }
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+    + `<dimension ref="A1:${last}${r - 1}"/><sheetViews><sheetView workbookViewId="0" showGridLines="0"/></sheetViews>`
+    + '<sheetFormatPr defaultRowHeight="14.5"/>'
+    + `<cols>${cols}</cols><sheetData>${rowsXml.join('')}</sheetData>`
+    + `<mergeCells count="2"><mergeCell ref="A1:${last}1"/><mergeCell ref="A2:${last}2"/></mergeCells>`
+    + '</worksheet>';
+}
+const CRC_T = (() => { const t = new Uint32Array(256);
+  for(let i = 0; i < 256; i++){ let c = i; for(let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); t[i] = c >>> 0; }
+  return t; })();
+function crc32(u8){ let c = 0xFFFFFFFF; for(let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function zipStore(files){                       // ZIP in modalità "store" (senza compressione)
+  const enc = new TextEncoder(), now = new Date();
+  const dosT = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+  const dosD = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  const chunks = [], central = []; let off = 0;
+  for(const f of files){
+    const name = enc.encode(f.name), data = typeof f.data === 'string' ? enc.encode(f.data) : f.data;
+    const crc = crc32(data), n = name.length, size = data.length;
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
+    lh.setUint16(10, dosT, true); lh.setUint16(12, dosD, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, size, true); lh.setUint32(22, size, true);
+    lh.setUint16(26, n, true);
+    chunks.push(new Uint8Array(lh.buffer), name, data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+    ch.setUint16(12, dosT, true); ch.setUint16(14, dosD, true);
+    ch.setUint32(16, crc, true); ch.setUint32(20, size, true); ch.setUint32(24, size, true); ch.setUint16(28, n, true);
+    ch.setUint32(42, off, true);
+    central.push(new Uint8Array(ch.buffer), name);
+    off += 30 + n + size;
+  }
+  const cdSize = central.reduce((t, c) => t + c.length, 0);
+  const eo = new DataView(new ArrayBuffer(22));
+  eo.setUint32(0, 0x06054b50, true); eo.setUint16(8, files.length, true); eo.setUint16(10, files.length, true);
+  eo.setUint32(12, cdSize, true); eo.setUint32(16, off, true);
+  return new Blob([...chunks, ...central, new Uint8Array(eo.buffer)],
+    { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+function salesXLSX(rows, label){
+  const heads = ['Nome oggetto', 'Data acquisto', 'Data vendita', 'Prezzo acquisto', 'Prezzo vendita', 'Note'];
+  const body = rows.map(r => ([
+    { v: r.name }, { t: 'd', v: r.buyDate }, { t: 'd', v: r.sellDate },
+    { t: 'n', v: r.buyPrice, s: 4 }, { t: 'n', v: r.sellPrice, s: 4 }, { v: r.note, s: 5 }
+  ]));
+  const inc = rows.reduce((t, r) => t + r.sellPrice * r.qty, 0);
+  body.push([
+    { v: `TOTALE — ${qta(rows.length, 'vendita', 'vendite')} di ${qta(new Set(rows.map(r => r.name)).size, 'oggetto', 'oggetti')}`, s: 6 },
+    {}, {}, {}, { t: 'n', v: +inc.toFixed(2), s: 7 }, {}
+  ]);
+  const sheet = xlsxSheet('Portafoglio collezionismo — VENDITE',
+    `Periodo: ${label} · generato il ${fmtDate(today())} · i prezzi si intendono per singolo pezzo`,
+    heads, [42, 14, 14, 16, 16, 46], body);
+  return zipStore([
+    { name: '[Content_Types].xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        + '<Default Extension="xml" ContentType="application/xml"/>'
+        + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        + '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+        + '</Types>' },
+    { name: '_rels/.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
+    { name: 'xl/workbook.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        + '<sheets><sheet name="Vendite" sheetId="1" r:id="rId1"/></sheets></workbook>' },
+    { name: 'xl/_rels/workbook.xml.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        + '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>' },
+    { name: 'xl/styles.xml', data: XLSX_STYLE },
+    { name: 'xl/worksheets/sheet1.xml', data: sheet }
+  ]);
+}
+
+/* ---------- pdf ---------- */
+const ACCENTI = { 'à': 'a', 'á': 'a', 'â': 'a', 'ä': 'a', 'å': 'a', 'è': 'e', 'é': 'e', 'ê': 'e', 'ë': 'e',
+  'ì': 'i', 'í': 'i', 'î': 'i', 'ï': 'i', 'ò': 'o', 'ó': 'o', 'ô': 'o', 'ö': 'o', 'ù': 'u', 'ú': 'u',
+  'û': 'u', 'ü': 'u', 'ç': 'c', 'č': 'c', 'š': 's', 'ž': 'z', 'ñ': 'n', '°': ' deg', '€': ' EUR', '—': '-',
+  '–': '-', '“': '"', '”': '"', '’': "'", '‘': "'", '•': '-', '·': '-', '→': '->' };
+function pdfSafe(s){ return String(s ?? '').replace(/[^\x20-\x7E]/g, c => ACCENTI[c] || ACCENTI[c.toLowerCase()] || ''); }
+const pdfEsc = s => pdfSafe(s).replace(/[\\()]/g, c => '\\' + c);
+function buildPDF(pages){
+  const objs = [];
+  objs[1] = '<< /Type /Catalog /Pages 2 0 R >>';
+  objs[2] = `<< /Type /Pages /Kids [${pages.map((_, i) => `${5 + i * 2} 0 R`).join(' ')}] /Count ${pages.length} >>`;
+  objs[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
+  objs[4] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
+  pages.forEach((p, i) => {
+    const st = p.ops.join('\n');
+    objs[5 + i * 2] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents '
+      + (6 + i * 2) + ' 0 R >>';
+    objs[6 + i * 2] = `<< /Length ${st.length} >>\nstream\n${st}\nendstream`;
+  });
+  let head = '%PDF-1.4\n', body = '', off = head.length; const idx = [];
+  for(let i = 1; i < objs.length; i++){ const s = `${i} 0 obj\n${objs[i]}\nendobj\n`; body += s; idx[i] = off; off += s.length; }
+  const xrefOff = head.length + body.length;
+  let xref = `xref\n0 ${objs.length}\n0000000000 65535 f \n`;
+  for(let i = 1; i < objs.length; i++) xref += String(idx[i]).padStart(10, '0') + ' 00000 n \n';
+  return new Blob([head + body + xref + `trailer\n<< /Size ${objs.length} /Root 1 0 R >>\nstartxref\n${xrefOff}\n%%EOF\n`],
+    { type: 'application/pdf' });
+}
+function salesPDF(rows, label){
+  const W = 595.28, H = 841.89, M = 42;
+  const COL = [{ t: 'Nome oggetto', w: 148 }, { t: 'Data acq.', w: 56 }, { t: 'Data vend.', w: 56 },
+    { t: 'P. acquisto', w: 58 }, { t: 'P. vendita', w: 58 }, { t: 'Note', w: 143 }];
+  const X = [M]; COL.forEach((c, i) => X.push(X[i] + c.w));
+  const pages = []; let pg = null, y = 0;
+  const T = (t, x, yy, f, size) => pg.ops.push(`BT /${f || 'F1'} ${size || 10} Tf 1 0 0 1 ${x.toFixed(1)} ${yy.toFixed(1)} Tm (${pdfEsc(t)}) Tj ET`);
+  const LN = (yy, w, col) => pg.ops.push(`${col || '0.55 0.55 0.6 RG'} ${w || 0.5} w ${M} ${yy.toFixed(1)} m ${(W - M).toFixed(1)} ${yy.toFixed(1)} l S`);
+  const wrap = (s, w, size, lines) => {
+    const max = Math.max(6, Math.floor(w / (size * 0.5))), out = []; let rest = String(s || '');
+    for(let i = 0; i < lines; i++){
+      if(!rest.length){ out.push(''); continue; }
+      if(rest.length <= max){ out.push(rest); rest = ''; continue; }
+      let cut = rest.lastIndexOf(' ', max); if(cut < max * 0.4) cut = max;
+      out.push(rest.slice(0, cut).trim()); rest = rest.slice(cut).trim();
+    }
+    if(rest.length && out.length){ const l = out.length - 1; out[l] = out[l].slice(0, Math.max(1, max - 1)) + '...'; }
+    return out;
+  };
+  const money = n => Number(n || 0).toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' EUR';
+  const header = () => {
+    pg = { ops: [] }; pages.push(pg); y = H - 52;
+    pg.ops.push('q 0.87 0.90 0.97 rg ' + M + ' ' + (y - 5).toFixed(1) + ' ' + (W - 2 * M).toFixed(1) + ' 21 re f Q');
+    T('Portafoglio collezionismo - VENDITE', M + 6, y, 'F2', 11.5);
+    T('Periodo: ' + label, W - M - 172, y, 'F1', 8.5);
+    y -= 20;
+    T('Elenco vendite di tutti i macromondi · i prezzi sono per singolo pezzo · generato il ' + fmtDate(today()), M, y, 'F1', 8);
+    y -= 13;
+    let x = M; COL.forEach((c, i) => { T(c.t, x + 3, y, 'F2', 8.5); x += c.w; });
+    y -= 5; LN(y, 0.9, '0.35 0.4 0.55 RG'); y -= 13;
+  };
+  header();
+  for(const r of rows){
+    const nLines = wrap(r.name, COL[0].w - 6, 8.5, 2), tLines = wrap(r.note, COL[5].w - 6, 8, 2);
+    const lines = Math.max(nLines.filter(Boolean).length, tLines.filter(Boolean).length, 1);
+    const hRow = lines * 9.8 + 4.5;
+    if(y - hRow < 52){ header(); }
+    const top = y;
+    let x = M, i = 0;
+    nLines.slice(0, lines).forEach((ln, k) => T(ln, x + 3, top - 8 - k * 9.8, 'F1', 8.5));
+    x += COL[i++].w;
+    T(fmtDate(r.buyDate), x + 3, top - 8, 'F1', 8.5); x += COL[i++].w;
+    T(fmtDate(r.sellDate), x + 3, top - 8, 'F1', 8.5); x += COL[i++].w;
+    T(money(r.buyPrice), x + 3, top - 8, 'F1', 8.5); x += COL[i++].w;
+    T(money(r.sellPrice), x + 3, top - 8, 'F2', 8.5); x += COL[i++].w;
+    tLines.slice(0, lines).forEach((ln, k) => T(ln, x + 3, top - 8 - k * 9.8, 'F1', 8));
+    y -= hRow; LN(y, 0.35);
+  }
+  const inc = rows.reduce((t, r) => t + r.sellPrice * r.qty, 0);
+  const sold = rows.reduce((t, r) => t + r.qty, 0);
+  y -= 8;
+  T(`Totale: ${rows.length} vendite · ${sold} pezzi · incasso ${money(inc)}`, M, y, 'F2', 9.5);
+  y -= 13;
+  T('Lista generata dall\'app Portafoglio Collezionismo', M, y, 'F1', 7.5);
+  return buildPDF(pages);
+}
+
 function init(){
   // aggiorna il flag di versione: da qui in poi l'auto-ricarica della pagina serve solo per
   // una versione più nuova (vedi script in cima a index.html)
@@ -1301,6 +1637,9 @@ function init(){
   if(el('gmAdd')) el('gmAdd').addEventListener('click', addGroupFromInput);
   if(el('gmName')) el('gmName').addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); addGroupFromInput(); }});
   el('iWorld').addEventListener('change', syncGroupField);
+  /* box «Esporta solo le vendite» */
+  ['sxFrom','sxTo'].forEach(id=>{ if(el(id)) el(id).addEventListener('input', renderSalesBox); });
+  if(el('sxQuick')) el('sxQuick').addEventListener('click', e=>{ const b = e.target.closest('button'); if(b && b.dataset.q) salesQuick(b.dataset.q); });
   ['mvSearch','mvType','mvWorld','mvFrom','mvTo'].forEach(id=>el(id).addEventListener('input', renderMoves));
   el('sortSel').addEventListener('change', e=>{ ui.sort = e.target.value; renderPortfolio(); });
   document.querySelectorAll('[data-page]').forEach(b=>b.addEventListener('click', ()=>go(b.dataset.page)));

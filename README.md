@@ -66,7 +66,8 @@ Su Android/Chrome appare il pulsante **Installa** nella pagina *Dati*.
 - **Dashboard** — capitale, valore, P/L non realizzato / realizzato / totale,
   allocazione per macromondo, migliori e peggiori 5, ultimi movimenti.
   Toccare un macromondo apre il Portafoglio già filtrato.
-- **Portafoglio** — chip dei macromondi + due schede:
+- **Portafoglio** — in cima le **4 card dei macromondi** (icona grande, nome grande, numero
+  oggetti e valore, ciascuna del proprio colore; quella attiva si illumina), sotto due schede:
   - **📥 In portafoglio**: ricerca (nome, nota, gruppo), ordinamento (data, valore, P/L,
     rendimento, pezzi, nome) e **filtro per data d'acquisto** (`dal → a`).
   - **📤 Venduti**: ogni riga è un **lotto di vendita** (data, pezzi, prezzo, incasso,
@@ -74,11 +75,16 @@ Su Android/Chrome appare il pulsante **Installa** nella pagina *Dati*.
   - Nel solo macromondo **Carte** c'è anche la barra **🗂 Gruppi** (vedi sotto).
 - **Movimenti** — registro unico di acquisti e vendite, filtrabile per testo, tipo,
   macromondo e intervallo date; esportabile in CSV.
-- **Dati** — backup, import, CSV, svuota tutto, istruzioni di installazione.
+- **Dati** — backup, import, CSV, **esporto solo vendite (Excel / PDF)**, svuota tutto,
+  istruzioni di installazione.
 
 ### Campi di un acquisto
 nome · data acquisto · pezzi · foto (più di una, dalla fotocamera o dalla galleria) ·
 prezzo d'acquisto (€ cad.) · costo gradazione (€ cad.) · valore attuale (€ cad.) · note.
+
+Le **foto si possono mettere già mentre registri** l'oggetto (o in **➕ Acquisto**, prima di
+salvare): le anteprime compaiono sotto il campo e si collegano all'oggetto quando salvi.
+Se chiudi la scheda senza salvare, le foto in sospeso vengono cancellate da sole (niente orfane).
 
 ### Calcoli
 ```
@@ -170,6 +176,31 @@ Sicurezza passiva aggiuntiva:
 - Dopo un esport riuscito viene registrata la data (`portafoglioApp_v2:export`), usata dalla
   card *Sicurezza dei dati* per sollecitarti se il backup diventa vecchio.
 
+### 📤 Esportare solo le vendite (per stamparle)
+
+In **Dati e backup → 📤 Esporta solo le vendite**: una riga per ogni vendita, di **tutti e 4
+i macromondi**, con le colonne richieste
+
+```
+nome oggetto · data acquisto · data vendita · prezzo acquisto · prezzo vendita · note
+```
+
+- **Periodo**: due campi `dal → a`, oppure i pulsanti rapidi *Questo mese · Mese scorso ·
+  Ultimi 3 mesi · Quest'anno · Tutte* (per novembre: *Mese scorso* aprendo l'app a dicembre).
+  La riga sopra ai pulsanti dice subito quante vendite sono e l'incasso del periodo.
+- **📊 Excel (.xlsx)** → foglio nativo (intestazioni, date vere, importi in €, riga di totale):
+  si apre con un tap in **Numeri/Numbers**, Excel o Fogli Google.
+- **🖨 PDF da stampare** → A4 già impaginato con titolo, periodo, colonne, totale e **pagine
+  multiple** se le vendite sono tante: si apre e si stampa da lì.
+- Sono file generati dall'app **senza librerie esterne** (l'app resta un file unico offline).
+- **Stampare da iPhone**: dal menu di condivisione scegli subito **Stampa**, oppure
+  **Salva su File** e apri il file dall'app File quando vuoi.
+  ⚠️ Se ti serve stampare, non fermarti all'anteprima che si apre da sola: salva il file su
+  File e aprilo da lì.
+
+> Prezzi: la colonna *prezzo acquisto* è il **costo unitario** (prezzo + gradazione), così nel
+> foglio tornano i conti dell'app. Entrambi i prezzi sono **per singolo pezzo**.
+
 ## 6. Come arriva un aggiornamento (self-update)
 
 Il service worker (`sw.js`) usa tre strategie:
@@ -187,9 +218,9 @@ ricarica automatica (nessun loop, e i dati non vengono toccati).
 Il versionamento è in **tre punti allineati** (stesso numero di versione):
 
 ```
-app.js       const APP_VER  = '2.2.0';
-index.html   <html lang="it" data-ver="2.2.0">
-sw.js        const CACHE  = 'portafoglio-v2.2.0';
+app.js       const APP_VER  = '2.3.0';
+index.html   <html lang="it" data-ver="2.3.0">
+sw.js        const CACHE  = 'portafoglio-v2.3.0';
 ```
 
 Per pubblicare un rilascio:
@@ -256,6 +287,19 @@ per iPhone); export JSON completo → import con foto ricaricate; `Importa backu
 conferma mostrando cosa verrà sostituito. Archivio foto irrigidito: se iOS chiude la
 connessione IndexedDB in background viene riaperta da sola, e ogni operazione ha un
 timeout con messaggio invece di bloccare l'app.
+
+Novità v2.3.0, verificate in Chromium: **foto in fase di registrazione** (anteprime nel form
+`➕ Acquisto` e in modifica, foto sospese collegate all'oggetto al salvataggio — `Acquisto
+registrato con 1 foto ✓` — e cancellate se la scheda viene chiusa senza salvare; lightbox
+funzionante anche sulla foto non ancora salvata, 600×400 reali); **notifiche verdi** con
+auto-sparizione a 2 s verificate (`opacity 0` + `visibility hidden`, anche dopo vendita e
+salvataggio); **card macromondi** 2×2 su iPhone e 4 in fila su desktop, senza testo tagliato a
+393 px e senza scroll orizzontale; click sulla card = filtro del macromondo; **esporto solo
+vendite** con anteprime del periodo (4 vendite € 450 / novembre 2 vendite € 175), `.xlsx`
+validato (ZIP integro, XML delle 6 parti ben formato, ContentType e relationships coerenti,
+stili referenziati tutti esistenti, date come serial corretti) e **PDF** A4 ispezionato con
+`pdftotext` (3 pagine con intestazione ripetuta, testo a capo con ellissi, riga di totale);
+corretto il contatore **Spazio usato** della pagina Dati, che sovrascriveva il numero di oggetti.
 
 ## 9. Limiti noti
 

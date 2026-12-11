@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="it" data-ver="2.2.0">
+<html lang="it" data-ver="2.3.0">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1">
@@ -74,7 +74,8 @@
         <div class="head-actions"><button class="btn btn-primary" id="openItemBtn">＋ Acquisto</button></div>
       </div>
 
-      <div class="chips" id="chips"></div>
+      <div class="w-head"><b>Macromondi</b><small>tocca quello da aprire</small></div>
+      <div class="wgrid" id="chips"></div>
 
       <!-- gruppi carte: sottocartelle personalizzate (solo macromondo Carte) -->
       <div class="gbar" id="groupFilters">
@@ -157,6 +158,28 @@
         </ol>
       </div>
 
+      <!-- ============ SOLO VENDITE: Excel / PDF pronti da stampare ============ -->
+      <div class="card">
+        <h3>📤 Esporta solo le vendite <small>per stamparle</small></h3>
+        <div class="filters" style="margin-bottom:10px">
+          <div class="date-range"><input type="date" id="sxFrom" title="Vendite dal"><span>→</span><input type="date" id="sxTo" title="Vendite al"></div>
+        </div>
+        <div class="sx-quick" id="sxQuick">
+          <button type="button" data-q="month">Questo mese</button>
+          <button type="button" data-q="prev">Mese scorso</button>
+          <button type="button" data-q="q3">Ultimi 3 mesi</button>
+          <button type="button" data-q="year">Quest'anno</button>
+          <button type="button" data-q="all">Tutte</button>
+        </div>
+        <div class="sx-count" id="sxCount">—</div>
+        <div class="sx-btns">
+          <button class="btn btn-primary" type="button" onclick="exportSales('xlsx')">📊 Excel (.xlsx)</button>
+          <button class="btn btn-ghost" type="button" onclick="exportSales('pdf')">🖨 PDF da stampare</button>
+        </div>
+        <p class="sx-tip">Colonne: nome oggetto · data acquisto · data vendita · prezzo acquisto · prezzo vendita · note.
+          Dal menu che si apre tocca <b>Stampa</b> per stampare subito, oppure <b>Salva su File</b> per aprire il file quando vuoi (i prezzi sono per singolo pezzo).</p>
+      </div>
+
       <div class="card">
         <div class="setting-row">
           <div class="tx"><b>⬇ Esporta backup completo</b><small>JSON con tutti gli oggetti, le vendite e le foto</small></div>
@@ -167,7 +190,7 @@
           <button class="btn btn-ghost" onclick="exportData(false)">Esporta</button>
         </div>
         <div class="setting-row">
-          <div class="tx"><b>⬇ Esporta CSV</b><small>Apribile con Excel / Numbers / Fogli Google</small></div>
+          <div class="tx"><b>⬇ Esporta CSV</b><small>Tutto il portafoglio in una tabella (non solo vendite)</small></div>
           <button class="btn btn-ghost" onclick="exportCSV()">CSV</button>
         </div>
         <div class="setting-row">
