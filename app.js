@@ -13,7 +13,7 @@ const WORLDS = {
 const WK = Object.keys(WORLDS);
 const LS_KEY   = 'portafoglioApp_v2';
 const LS_OLD   = 'cardPortfolio_v1';   // vecchio archivio da migrare
-const APP_VER  = '2.1.0';
+const APP_VER  = '2.1.1';
 
 let state = { items: [], sales: [] };
 
@@ -1029,6 +1029,9 @@ async function installApp(){
 
 /* ================= AVVIO ================= */
 function init(){
+  // aggiorna il flag di versione: da qui in poi l'auto-ricarica della pagina serve solo per
+  // una versione più nuova (vedi script in cima a index.html)
+  try{ sessionStorage.setItem('pg_ver', APP_VER); }catch(e){}
   state = loadState();
   try{ lastSave = +(localStorage.getItem(LS_KEY+':save')||0); }catch(e){}
   if(!state.items.length){

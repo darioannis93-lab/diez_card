@@ -1,7 +1,7 @@
 /* Service worker — Portafoglio Collezionismo
    Strategia: stale-while-revalidate. L'app apre subito (anche offline)
    e si aggiorna in background; la nuova versione è attiva al riavvio successivo. */
-const CACHE  = 'portafoglio-v2.1.0';
+const CACHE  = 'portafoglio-v2.1.1';
 const SHELL  = [
   './',
   './index.html',
@@ -48,6 +48,21 @@ self.addEventListener('fetch', e => {
 
   if (!sameOrigin) return;               // CDN/font esterni: lasciali al browser
 
+  // Codice (js/css): prima la rete, così gli aggiornamenti arrivano alla prima apertura
+  // (con i dati che restano intatti); se non c'è rete si usa la cache.
+  if (url.pathname.endsWith('.js') || url.pathname.endsWith('.css')) {
+    e.respondWith(
+      fetch(req)
+        .then(res => {
+          if (res && res.ok) caches.open(CACHE).then(c => c.put(req, res.clone()));
+          return res;
+        })
+        .catch(() => caches.match(req).then(hit => hit || Response.error()))
+    );
+    return;
+  }
+
+  // Immagini, manifest, icone: cache prima e riaggiornamento in background
   e.respondWith(
     caches.match(req).then(hit => {
       const net = fetch(req).then(res => {

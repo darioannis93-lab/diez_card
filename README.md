@@ -145,7 +145,43 @@ Sicurezza passiva aggiuntiva:
 - Dopo un esport riuscito viene registrata la data (`portafoglioApp_v2:export`), usata dalla
   card *Sicurezza dei dati* per sollecitarti se il backup diventa vecchio.
 
-## 6. File del progetto
+## 6. Come arriva un aggiornamento (self-update)
+
+Il service worker (`sw.js`) usa tre strategie:
+
+| Risorsa | Strategia | Perché |
+|---|---|---|
+| Navigazioni (`index.html`) | rete prima, cache se offline | l'HTML è sempre aggiornato quando c'è rete |
+| `*.js` / `*.css` | **rete prima**, cache se offline | la nuova versione viene scaricata alla prima apertura con internet |
+| icone, immagini, manifest | cache prima + riaggiornamento in background | offline veloce |
+
+In più `index.html` contiene un micro-script anti-stallo: confronta `data-ver` con
+`sessionStorage.pg_ver` e, se la pagina è più nuova del codice in esecuzione, fa **una**
+ricarica automatica (nessun loop, e i dati non vengono toccati).
+
+Il versionamento è in **tre punti allineati** (stesso numero di versione):
+
+```
+app.js       const APP_VER  = '2.1.1';
+index.html   <html lang="it" data-ver="2.1.1">
+sw.js        const CACHE  = 'portafoglio-v2.1.1';
+```
+
+Per pubblicare un rilascio:
+
+```bash
+V=2.1.2
+sed -i "s/const APP_VER  = '[^']*'/const APP_VER  = '$V'/" app.js
+sed -i "s/data-ver=\"[^\"]*\"/data-ver=\"$V\"/" index.html
+sed -i "s/const CACHE  = '[^']*'/const CACHE  = 'portafoglio-v$V'/" sw.js
+node --check app.js && node --check sw.js
+git add -A && git commit -m "v$V" && git push      # Pages: online in ~40 s
+```
+
+Sull'iPhone dell'utente bastano **due aperture** con internet: la prima scarica la nuova
+versione, la seconda la esegue (oppure una sola grazie all'auto-ricarica).
+
+## 7. File del progetto
 
 ```
 index.html      struttura delle 4 pagine, modali, lightbox
@@ -159,14 +195,27 @@ icon-192.png / icon-512.png / icon-maskable-512.png / apple-touch-icon.png
 
 Nessuna dipendenza esterna: tutto vanilla JS, funziona anche senza connessione.
 
-## 7. Verifiche fatte
+## 8. Verifiche fatte
 
 `node --check` su `app.js` e `sw.js`; test in Chromium su viewport iPhone 16 (393×852)
 e desktop: creazione/modifica oggetti, vendita parziale e totale, filtri data su
-acquisti e vendite, calcolo P/L, caricamento/lettura/eliminazione foto (IndexedDB +
-lightbox), export JSON → import (roundtrip con foto), export CSV, migrazione `v1`.
+acquisti, vendite e movimenti, calcolo P/L, caricamento/lettura/eliminazione foto
+(IndexedDB + lightbox), export JSON → import (roundtrip con foto), export CSV,
+migrazione `v1`.
 
-## 8. Limiti noti
+Sul doppio archivio: scrittura in `localStorage` + copia automatica verificata dopo ogni
+modifica; cancellazione accidentale del solo `localStorage` → `checkMirror()` recupera
+tutto; azzeramento volontario da *Svuota archivio* → la copia non viene più proposta;
+con `localStorage` non scrivibile (navigazione anonima) compare il banner e parte l'avviso
+`beforeunload`.
+
+Offline e aggiornamenti (server spento / file sostituiti a mano): reload a rete assente con
+avvio completo da cache (9 file precaricati), scrittura di oggetto + foto + vendita da
+offline, riapertura e rilettura di tutto, miniatura rigenerata da IndexedDB; tab bloccato
+sulla 2.1.0 con SW obsoleto → semplice reload porta alla 2.1.1 mantenendo i dati, cache
+vecchia rimossa, terza apertura senza nuovo reload (nessun ciclo).
+
+## 9. Limiti noti
 
 - I dati non si sincronizzano tra dispositivi: si passa dal backup JSON.
 - iOS può svuotare la memoria del browser dopo molto tempo o con poca spazio libero:

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="it">
+<html lang="it" data-ver="2.1.1">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1">
@@ -10,6 +10,18 @@
 <meta name="apple-mobile-web-app-title" content="Portafoglio">
 <meta name="description" content="Portafoglio del collezionismo: carte, box sealed, magazine e videogiochi.">
 <title>Portafoglio Collezionismo</title>
+<script>
+/* Auto-aggiornamento: se la pagina è più nuova della copia in esecuzione (service worker
+   che serve il vecchio codice) ricarica una volta sola, così gli aggiornamenti arrivano
+   da soli alla prima apertura con internet. I dati non vengono toccati. */
+(function(){
+  try{
+    var v = document.documentElement.getAttribute('data-ver');
+    var seen = sessionStorage.getItem('pg_ver');
+    if(v && seen !== v){ sessionStorage.setItem('pg_ver', v); location.reload(); }
+  }catch(e){}
+})();
+</script>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
