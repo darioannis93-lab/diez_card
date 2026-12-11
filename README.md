@@ -25,23 +25,31 @@ Poi apri <http://127.0.0.1:8848>.
 ⚠️ Non aprirla con doppio click su `index.html` (`file://`): in quel modo il service
 worker e l'installazione non funzionano.
 
-## 2. Installarla sull'iPhone (senza App Store)
+## 2. È già online (GitHub Pages)
 
-Serve un indirizzo **HTTPS** (iOS richiede HTTPS per installare e per l'offline).
-Due strade gratuite:
+🔗 **https://darioannis93-lab.github.io/diez_card/**
 
-**A. GitHub Pages** (consigliata)
+Repo: `https://github.com/darioannis93-lab/diez_card` (branch `main`,
+Pagine → Deploy from a branch → `main` / radice).
+
+**Per aggiornare l'app dopo una modifica:**
+
 ```bash
-git init && git add . && git commit -m "app"
-gh repo create portafoglio-app --public --source=. --push
-# Settings → Pages → Branch: main / root → Save
+cd portafoglio-app
+git add -A && git commit -m "sistema" && git push
 ```
-Dopo un minuto l'app è su `https://<tuo-utente>.github.io/portafoglio-app/`.
 
-**Alternative equivalenti:** Netlify Drop (trascini la cartella), Cloudflare Pages,
-o il tuo NAS/VPS con certificato TLS.
+Dopo ~30–60 secondi la nuova versione è online. Sull'iPhone, alla prima apertura
+successiva, l'app si aggiorna da sola (il service worker ricarica in background:
+può servire una riapertura).
 
-**B. Installazione vera e propria**
+> ⚠️ Il repository è **pubblico**: chiunque conosce l'indirizzo può vedere il codice.
+> Non c'è dentro **nessun tuo dato** (oggetti, vendite e foto restano solo sul telefono),
+> quindi puoi condividerlo con chi vuoi. Se in futuro passi a GitHub Pro puoi rendere
+> il repo privato, ma **le Pagine funzionano solo con repo pubblico sui piani free**:
+> prima di renderlo privato, esporta un backup.
+
+### Installazione su iPhone
 1. Apri l'indirizzo HTTPS in **Safari** (non in Chrome/Firefox: solo Safari installa).
 2. Tocca **Condividi** → **Aggiungi alla schermata Home** → **Aggiungi**.
 3. Avviala dall'icona: si apre a schermo intero, senza barra del browser, e funziona
