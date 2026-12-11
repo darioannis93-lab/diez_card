@@ -67,10 +67,11 @@ Su Android/Chrome appare il pulsante **Installa** nella pagina *Dati*.
   allocazione per macromondo, migliori e peggiori 5, ultimi movimenti.
   Toccare un macromondo apre il Portafoglio già filtrato.
 - **Portafoglio** — chip dei macromondi + due schede:
-  - **📥 In portafoglio**: ricerca, ordinamento (data, valore, P/L, rendimento, pezzi, nome)
-    e **filtro per data d'acquisto** (`dal → a`).
+  - **📥 In portafoglio**: ricerca (nome, nota, gruppo), ordinamento (data, valore, P/L,
+    rendimento, pezzi, nome) e **filtro per data d'acquisto** (`dal → a`).
   - **📤 Venduti**: ogni riga è un **lotto di vendita** (data, pezzi, prezzo, incasso,
     P/L realizzato) con **filtro per data di vendita**.
+  - Nel solo macromondo **Carte** c'è anche la barra **🗂 Gruppi** (vedi sotto).
 - **Movimenti** — registro unico di acquisti e vendite, filtrabile per testo, tipo,
   macromondo e intervallo date; esportabile in CSV.
 - **Dati** — backup, import, CSV, svuota tutto, istruzioni di installazione.
@@ -93,6 +94,28 @@ Puoi vendere anche solo una parte dei pezzi: l'oggetto resta in portafoglio con 
 quantità residua (badge **vendita parziale**), il capitale si riduce in proporzione e
 il lotto venduto finisce nella scheda **Venduti**. A esaurimento la riga diventa
 **venduto**. Una vendita con pezzi superiori al residuo viene bloccata.
+
+### 🗂 Gruppi carte (solo nel macromondo Carte)
+Serve a raccogliere le carte per giocatore, squadra, set o come ti pare (Ronaldo,
+Messi, Maradona…). I gruppi sono **liberi**: li crei tu, senza limiti di numero né nomi prefissati.
+
+- **Creare**: *Portafoglio ▸ Carte → Gestisci gruppi → nome → Aggiungi* (max 40 caratteri).
+  Ancora più rapido: apri una carta, nel campo **Gruppo** scegli **➕ Nuovo gruppo…** e scrivi
+  il nome — il gruppo viene creato e assegnato subito.
+- **Assegnare**: apri la carta (✏️) e scegli il **Gruppo** dal menu; dalla stessa scheda puoi
+  spostarla in un altro gruppo o toglierla dal gruppo.
+- **Filtrare**: nella barra sopra l'elenco tocca il **chip** del gruppo (mostra già quanti
+  oggetti contiene) oppure usa la **select**; toccare di nuovo il chip attivo torna a
+  "tutte le carte". Il filtro vale su **In portafoglio** e su **Venduti**, e i totali sotto
+  riguardano solo il gruppo selezionato. I gruppi ancora vuoti restano visibili con `0`.
+- **Cercare**: la ricerca scritta riconosce anche il nome del gruppo.
+- **Rinominare / unire / eliminare**: sempre in *Gestisci gruppi*. Rinominare con un nome
+  già usato **unisce** i due gruppi (con conferma); eliminare il gruppo lascia le carte
+  **"senza gruppo"** (nessuna carta viene cancellata).
+- **Dashboard**: la card **🗂 Gruppi carte** elenca capitale, valore e P/L di ogni gruppo;
+  toccandola il Portafoglio si apre già filtrato su quel gruppo.
+- Gruppi e assegnazioni sono inclusi in **backup JSON**, **copia automatica** e colonna
+  **Gruppo** del CSV.
 
 ## 4. Dove sono i dati
 
@@ -140,8 +163,10 @@ Sicurezza passiva aggiuntiva:
 
 - **Backup completo (JSON con foto)** → *Dati → Esporta*: è il file da conservare.
 - **Backup leggero (senza foto)** → comodo da mandarsi via email.
-- **CSV** → si apre con Excel / Numbers / Fogli Google (punto e virgola + BOM UTF-8).
-- **Ripristino** → *Dati → Importa backup*: sostituisce i dati attuali e reimporta le foto.
+- **CSV** → si apre con Excel / Numbers / Fogli Google (punto e virgola, BOM UTF-8,
+  **virgola decimale** e colonna **Gruppo** per le carte).
+- **Ripristino** → *Dati → Importa backup*: mostra cosa c'è oggi e cosa c'è nel file, poi
+  sostituisce i dati e reimporta le foto (i gruppi inclusi).
 - Dopo un esport riuscito viene registrata la data (`portafoglioApp_v2:export`), usata dalla
   card *Sicurezza dei dati* per sollecitarti se il backup diventa vecchio.
 
@@ -162,15 +187,15 @@ ricarica automatica (nessun loop, e i dati non vengono toccati).
 Il versionamento è in **tre punti allineati** (stesso numero di versione):
 
 ```
-app.js       const APP_VER  = '2.1.1';
-index.html   <html lang="it" data-ver="2.1.1">
-sw.js        const CACHE  = 'portafoglio-v2.1.1';
+app.js       const APP_VER  = '2.2.0';
+index.html   <html lang="it" data-ver="2.2.0">
+sw.js        const CACHE  = 'portafoglio-v2.2.0';
 ```
 
 Per pubblicare un rilascio:
 
 ```bash
-V=2.1.2
+V=2.2.1
 sed -i "s/const APP_VER  = '[^']*'/const APP_VER  = '$V'/" app.js
 sed -i "s/data-ver=\"[^\"]*\"/data-ver=\"$V\"/" index.html
 sed -i "s/const CACHE  = '[^']*'/const CACHE  = 'portafoglio-v$V'/" sw.js
@@ -214,6 +239,23 @@ avvio completo da cache (9 file precaricati), scrittura di oggetto + foto + vend
 offline, riapertura e rilettura di tutto, miniatura rigenerata da IndexedDB; tab bloccato
 sulla 2.1.0 con SW obsoleto → semplice reload porta alla 2.1.1 mantenendo i dati, cache
 vecchia rimossa, terza apertura senza nuovo reload (nessun ciclo).
+
+Gruppi carte (v2.2.0): creazione da *Gestisci gruppi* e da **➕ Nuovo gruppo…** nel campo
+Gruppo della carta (creato + assegnato al volo, con annullamento che lascia la scelta
+precedente), assegnazione dal form, chip e select con conteggi (anche gruppi vuoti),
+filtro gruppo su **In portafoglio** e **Venduti** con totali del gruppo, ricerca per nome
+gruppo (Portafoglio e Movimenti), card **🗂 Gruppi carte** in Dashboard con P/L e clic →
+Portafoglio filtrato, rinomina/unisci/elimina (le carte restano "senza gruppo"), colonna
+Gruppo nel CSV, `groups` in export JSON, import e copia automatica; barra e campo gruppo
+nascosti negli altri tre macromondi; chip scrollabili senza sforamento a 320/393 px.
+
+Foto e backup: upload reale su `#photoCam`/`#photoFile` con compressione (1280 px ~11 KB +
+miniatura 240 px ~2 KB) in IndexedDB, miniatura rigenerata dopo il riavvio, lightbox con
+contatore, Esc e frecce; file non validi o HEIC scartati con messaggio chiaro (e istruzione
+per iPhone); export JSON completo → import con foto ricaricate; `Importa backup` chiede
+conferma mostrando cosa verrà sostituito. Archivio foto irrigidito: se iOS chiude la
+connessione IndexedDB in background viene riaperta da sola, e ogni operazione ha un
+timeout con messaggio invece di bloccare l'app.
 
 ## 9. Limiti noti
 

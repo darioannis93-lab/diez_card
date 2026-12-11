@@ -1,7 +1,7 @@
 /* Service worker — Portafoglio Collezionismo
    Strategia: stale-while-revalidate. L'app apre subito (anche offline)
    e si aggiorna in background; la nuova versione è attiva al riavvio successivo. */
-const CACHE  = 'portafoglio-v2.1.1';
+const CACHE  = 'portafoglio-v2.2.0';
 const SHELL  = [
   './',
   './index.html',

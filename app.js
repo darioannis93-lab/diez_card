@@ -13,9 +13,31 @@ const WORLDS = {
 const WK = Object.keys(WORLDS);
 const LS_KEY   = 'portafoglioApp_v2';
 const LS_OLD   = 'cardPortfolio_v1';   // vecchio archivio da migrare
-const APP_VER  = '2.1.1';
+const APP_VER  = '2.2.0';
 
-let state = { items: [], sales: [] };
+let state = { items: [], sales: [], groups: [] };
+
+/* mette a posto i dati caricati: campi mancanti, numeri, gruppi inesistenti */
+function normalizeState(s){
+  if(!s || typeof s !== 'object') s = {};
+  if(!Array.isArray(s.items))  s.items  = [];
+  if(!Array.isArray(s.sales))  s.sales  = [];
+  if(!Array.isArray(s.groups)) s.groups = [];
+  const gids = new Set(s.groups.map(g=>g.id));
+  s.items.forEach(i=>{
+    if(!WORLDS[i.world]) i.world = 'carte';
+    i.qty     = Math.max(1, Math.round(+i.qty  || 1));
+    i.price   = Math.max(0, +i.price   || 0);
+    i.grading = Math.max(0, +i.grading || 0);
+    i.value   = Math.max(0, +i.value   || 0);
+    if(!Array.isArray(i.photos)) i.photos = [];
+    if(!i.purchaseDate) i.purchaseDate = i.createdAt || today();
+    if(!i.id) i.id = uid();
+    if(i.group && !gids.has(i.group)) i.group = '';
+  });
+  s.sales = s.sales.filter(x=>x && x.id && s.items.some(i=>i.id===x.itemId));
+  return s;
+}
 
 /* ================= UTILS ================= */
 const el = id => document.getElementById(id);
@@ -56,47 +78,53 @@ function toast(msg, isErr){
 
 /* ================= ARCHIVIO FOTO + COPIA AUTOMATICA (IndexedDB) ================= */
 const DB_NAME='portafoglioFotoDB', DB_VER=2, STORE='photos', BK='bkup';
-let dbp = null;
+let dbp = null, dbconn = null;
+/* l'archivio si apre una sola volta; se il telefono chiude la connessione (iOS lo fa quando
+   l'app va in background) la prossima operazione la riapre da sola */
 function db(){
+  if(dbconn) return Promise.resolve(dbconn);
   if(dbp) return dbp;
   dbp = new Promise((res,rej)=>{
-    if(!('indexedDB' in window)) return rej(new Error('IndexedDB non disponibile'));
+    if(!('indexedDB' in window)){ dbp = null; return rej(new Error('IndexedDB non disponibile su questo browser')); }
     const r = indexedDB.open(DB_NAME, DB_VER);
     r.onupgradeneeded = () => {
       const d = r.result;
       if(!d.objectStoreNames.contains(STORE)) d.createObjectStore(STORE);
       if(!d.objectStoreNames.contains(BK))    d.createObjectStore(BK);
     };
-    r.onsuccess = () => res(r.result);
-    r.onerror   = () => rej(r.error);
+    r.onsuccess = () => {
+      dbconn = r.result; dbp = null;
+      dbconn.onclose = () => { dbconn = null; };
+      dbconn.onversionchange = () => { try{ dbconn.close(); }catch(e){} dbconn = null; };
+      res(dbconn);
+    };
+    r.onerror   = () => { dbp = null; rej(r.error || new Error('archivio foto non disponibile')); };
+    r.onblocked = () => { dbp = null; rej(new Error('archivio foto occupato: chiudi le altre finestre dell\'app')); };
   });
   return dbp;
 }
-async function idbPut(key, val){
-  const d = await db();
-  return new Promise((res,rej)=>{ const t=d.transaction(STORE,'readwrite'); t.objectStore(STORE).put(val,key);
-    t.oncomplete=()=>res(); t.onerror=()=>rej(t.error); t.onabort=()=>rej(t.error); });
+/* se il telefono resta bloccato sull'archivio, meglio un messaggio chiaro che un'app gelata */
+function idbWait(p, ms = 20000){
+  return Promise.race([ p, new Promise((_,rej)=>setTimeout(()=>rej(new Error('archivio foto non risponde: chiudi e riapri l\'app')), ms)) ]);
 }
-async function idbGet(key){
-  const d = await db();
-  return new Promise((res,rej)=>{ const t=d.transaction(STORE,'readonly'); const r=t.objectStore(STORE).get(key);
-    r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); });
+function idbTx(store, mode, op){
+  return idbWait((async()=>{
+    const d = await db();
+    return await new Promise((res,rej)=>{
+      let t, req;
+      try{ t = d.transaction(store, mode); }
+      catch(e){ if(e && e.name === 'InvalidStateError') dbconn = null; return rej(e); }
+      t.oncomplete = () => res(req && 'result' in req ? req.result : null);
+      t.onerror = t.onabort = () => rej(t.error || new Error('scrittura archivio foto fallita'));
+      try{ req = op(t.objectStore(store)); }catch(e){ rej(e); }
+    });
+  })());
 }
-async function idbDel(key){
-  const d = await db();
-  return new Promise((res,rej)=>{ const t=d.transaction(STORE,'readwrite'); t.objectStore(STORE).delete(key);
-    t.oncomplete=()=>res(); t.onerror=()=>rej(t.error); });
-}
-async function idbAllKeys(){
-  const d = await db();
-  return new Promise((res,rej)=>{ const t=d.transaction(STORE,'readonly'); const r=t.objectStore(STORE).getAllKeys();
-    r.onsuccess=()=>res(r.result||[]); r.onerror=()=>rej(r.error); });
-}
-async function idbClear(){
-  const d = await db();
-  return new Promise((res,rej)=>{ const t=d.transaction(STORE,'readwrite'); t.objectStore(STORE).clear();
-    t.oncomplete=()=>res(); t.onerror=()=>rej(t.error); });
-}
+const idbPut     = (key, val) => idbTx(STORE,'readwrite', os => os.put(val, key));
+const idbGet     = key        => idbTx(STORE,'readonly',  os => os.get(key));
+const idbDel     = key        => idbTx(STORE,'readwrite', os => os.delete(key));
+const idbAllKeys = ()         => idbTx(STORE,'readonly',  os => os.getAllKeys());
+const idbClear   = ()         => idbTx(STORE,'readwrite', os => os.clear());
 
 /* stato in localStorage — salvataggio automatico a OGNI modifica (+ copia in IndexedDB) */
 let lastSave = 0;
@@ -121,25 +149,15 @@ async function mirror(){
   try{
     do{
       _mirrorDirty = false;
-      const snapshot = JSON.stringify({ at:Date.now(), items:state.items, sales:state.sales });
-      const d = await db();
-      await new Promise((res,rej)=>{
-        const t = d.transaction(BK,'readwrite');
-        t.objectStore(BK).put(JSON.parse(snapshot), 'auto');
-        t.oncomplete = res; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
-      });
+      const snapshot = JSON.stringify({ at:Date.now(), items:state.items, sales:state.sales, groups:state.groups||[] });
+      await idbTx(BK,'readwrite', os => os.put(JSON.parse(snapshot), 'auto'));
     } while(_mirrorDirty);
   }catch(e){}
   _mirroring = false;
 }
 async function readMirror(){
-  try{
-    const d = await db();
-    return await new Promise((res,rej)=>{
-      const t = d.transaction(BK,'readonly'); const q = t.objectStore(BK).get('auto');
-      q.onsuccess = () => res(q.result||null); q.onerror = () => rej(q.error);
-    });
-  }catch(e){ return null; }
+  try{ return await idbTx(BK,'readonly', os => os.get('auto')); }
+  catch(e){ return null; }
 }
 /* se l'archivio principale risulta vuoto ma la copia automatica no → proponi il recupero */
 async function checkMirror(){
@@ -153,7 +171,7 @@ async function checkMirror(){
     `Vuoi recuperarla adesso?\n\n` +
     `(Se hai svuotato tutto di proposito, premi Annulla.)`);
   if(!ok) return;
-  state = { items:m.items, sales:Array.isArray(m.sales)?m.sales:[] };
+  state = normalizeState({ items:m.items, sales:Array.isArray(m.sales)?m.sales:[], groups:state.groups });
   saveState(); renderAll();
   toast('Copia recuperata dalla copia automatica ✓');
 }
@@ -183,9 +201,9 @@ async function askPersistent(){
 function loadState(){
   try{
     const s = JSON.parse(localStorage.getItem(LS_KEY));
-    if(s && Array.isArray(s.items) && Array.isArray(s.sales)) return s;
+    if(s && Array.isArray(s.items) && Array.isArray(s.sales)) return normalizeState(s);
   }catch(e){}
-  return { items: [], sales: [] };
+  return { items: [], sales: [], groups: [] };
 }
 
 /* ================= MIGRAZIONE v1 ================= */
@@ -255,6 +273,77 @@ const itemById = id => state.items.find(i=>i.id===id);
 const worldLabel = w => (WORLDS[w]||{label:'—'}).label;
 const worldIcon  = w => (WORLDS[w]||{icon:'📦'}).icon;
 
+/* ================= GRUPPI CARTE (sottocartelle decise dall'utente) =================
+   Solo il macromondo "carte" usa i gruppi: ogni carta può stare in un gruppo
+   (es. Ronaldo, Messi, Maradona) oppure fuori dai gruppi ("Senza gruppo"). */
+const groupById   = id => (state.groups||[]).find(g=>g.id===id) || null;
+const groupName   = id => (groupById(id)||{}).name || '';
+const groupTag    = id => id ? `<span class="gtag">🗂 ${esc(groupName(id))}</span>` : '';
+const cardGroups  = () => {
+  const used = new Set(state.items.filter(i=>i.world==='carte').map(i=>i.group).filter(Boolean));
+  return (state.groups||[]).filter(g=>used.has(g.id));
+};
+const itemsInGroup = id => state.items.filter(i=>i.world==='carte' && i.group===id).length;
+function addGroup(name){
+  name = String(name||'').replace(/\s+/g,' ').trim().slice(0,40);
+  if(!name) return toast('Scrivi il nome del gruppo', true);
+  const ex = (state.groups||[]).find(g=>g.name.toLowerCase()===name.toLowerCase());
+  if(ex){ toast(`Il gruppo "${ex.name}" esisteva già ✓`); fillGroupSelect(el('iGroup'), ex.id); return ex.id; }
+  const g = { id:uid(), name, createdAt:today() };
+  state.groups = (state.groups||[]).concat([g]);
+  saveState();
+  if(el('itemModal').classList.contains('open')){        // creato dalla scheda dell'oggetto: assegnalo subito
+    fillGroupSelect(el('iGroup'), g.id); el('iGroup').value = g.id;
+  } else { ui.group = g.id; renderPortfolio(); }         // creato dal Portafoglio: mostralo subito
+  toast(`Gruppo "${name}" creato ✓`);
+  return g.id;
+}
+function renameGroup(id){
+  const g = groupById(id); if(!g) return;
+  let name = prompt('Nuovo nome del gruppo:', g.name);
+  if(name===null) return;
+  name = String(name).replace(/\s+/g,' ').trim().slice(0,40);
+  if(!name) return toast('Il nome non può essere vuoto', true);
+  const dup = (state.groups||[]).find(x=>x.id!==id && x.name.toLowerCase()===name.toLowerCase());
+  if(dup){ if(!confirm(`Esiste già "${dup.name}": unire i due gruppi?`)) return;
+    state.items.forEach(i=>{ if(i.group===id) i.group = dup.id; });
+    state.groups = state.groups.filter(x=>x.id!==id);
+    if(ui.group===id) ui.group = dup.id;
+    saveState(); renderAll(); renderGroupManager(); return toast(`Gruppi uniti in "${dup.name}" ✓`);
+  }
+  g.name = name; saveState(); renderAll(); renderGroupManager(); toast('Gruppo rinominato ✓');
+}
+function deleteGroup(id){
+  const g = groupById(id); if(!g) return;
+  const n = itemsInGroup(id);
+  if(!confirm(`Eliminare il gruppo "${g.name}"?` + (n?`\nLe ${n} carte che contiene restano, ma restano senza gruppo.`:''))) return;
+  state.items.forEach(i=>{ if(i.group===id) i.group = ''; });
+  state.groups = (state.groups||[]).filter(x=>x.id!==id);
+  if(ui.group===id) ui.group = 'none';
+  saveState(); renderAll(); renderGroupManager(); toast('Gruppo eliminato: le carte restano senza gruppo');
+}
+function renderGroupManager(){
+  const box = el('gmList'); if(!box) return;
+  const gs = state.groups||[];
+  el('gmCount').textContent = gs.length
+    ? `${qta(gs.length,'gruppo','gruppi')} · ${qta(state.items.filter(i=>i.world==='carte'&&i.group).length,'carta','carte')} assegnate`
+    : 'Nessun gruppo: creane uno qui sotto';
+  box.innerHTML = gs.length ? gs.map(g=>`<div class="gm-row">
+      <div class="gm-name">${esc(g.name)}<small>${qta(itemsInGroup(g.id),'carta','carte')}</small></div>
+      <div class="gm-acts">
+        <button class="icon-btn" title="Rinomina" onclick="renameGroup('${g.id}')">✏️</button>
+        <button class="icon-btn del" title="Elimina" onclick="deleteGroup('${g.id}')">🗑️</button>
+      </div></div>`).join('')
+    : `<div class="empty" style="padding:18px 0"><div class="big">🗂</div>Nessun gruppo.<br>Es. <b>Ronaldo</b>, <b>Messi</b>, <b>Maradona</b>.</div>`;
+}
+function openGroupManager(){ renderGroupManager(); openModal('groupModal'); }
+function addGroupFromInput(){
+  const inp = el('gmName'); if(!inp) return;
+  const v = inp.value;
+  if(!String(v).trim()) return toast('Scrivi il nome del gruppo', true);
+  addGroup(v); inp.value = ''; inp.focus(); renderGroupManager();
+}
+
 function dateOK(d, from, to){
   const v = d ? String(d) : '';
   if(from && (!v || v < from)) return false;
@@ -263,7 +352,7 @@ function dateOK(d, from, to){
 }
 
 /* ================= NAVIGAZIONE ================= */
-const ui = { page:'dash', world:'carte', tab:'open', sort:'date_desc' };
+const ui = { page:'dash', world:'carte', tab:'open', sort:'date_desc', group:'all' };
 
 function go(page){
   ui.page = page;
@@ -281,9 +370,71 @@ function setTab(t){
   renderPortfolio();
 }
 function setWorld(w){
+  if(!WORLDS[w]) w = WK[0];
   ui.world = w;
-  document.querySelectorAll('.chip').forEach(b=>b.classList.toggle('active', b.dataset.world===w));
+  if(ui.group !== 'all' && ui.group !== 'none' && !groupById(ui.group)) ui.group = 'all';
   renderPortfolio();
+}
+/* filtro per gruppo (solo Carte) */
+function setGroup(g){
+  if(g !== 'all' && ui.group === g) g = 'all';   // tocca di nuovo il gruppo attivo -> torna a tutte le carte
+  ui.group = (g==='all' || g==='none' || groupById(g)) ? g : 'all';
+  renderPortfolio();
+}
+/* apre il Portafoglio filtrato su un gruppo (dalla Dashboard) */
+function openGroup(id){
+  ui.world = 'carte'; ui.tab = 'open';
+  ui.group = groupById(id) ? id : 'all';
+  go('portfolio');
+}
+function renderGroupBar(){
+  const row = el('groupRow'), sel = el('grpSel');
+  if(!row || !sel) return;
+  const isCards = ui.world === 'carte';
+  row.style.display = isCards ? '' : 'none';
+  const filters = el('groupFilters'); if(filters) filters.style.display = isCards ? 'flex' : 'none';
+  if(!isCards){ sel.innerHTML = ''; row.innerHTML = ''; return; }
+  if(ui.group !== 'all' && ui.group !== 'none' && !groupById(ui.group)) ui.group = 'all';
+  const cards = state.items.filter(i=>i.world==='carte');
+  const groups = (state.groups||[]).slice();      // si vedono anche i gruppi ancora vuoti: si capisce subito cosa c'è
+  if(!groups.length && ui.group !== 'all') ui.group = 'all';   // nessun gruppo: niente filtri strani
+  const noGroup = cards.filter(i=>!i.group).length;
+  const assigned = cards.filter(i=>i.group && groupById(i.group)).length;
+
+  /* chip cliccabili (comode sul telefono): tocca di nuovo il gruppo attivo per tornare a "tutte" */
+  row.innerHTML = groups.map(g=>`<button class="gchip ${ui.group===g.id?'active':''}" onclick="setGroup('${g.id}')">🗂 ${esc(g.name)}<span class="n">${itemsInGroup(g.id)}</span></button>`).join('')
+    + `<button class="gchip ${ui.group==='none'?'active':''}" onclick="setGroup('none')">Senza gruppo<span class="n">${noGroup}</span></button>`;
+  row.style.display = (isCards && groups.length) ? '' : 'none';
+
+  /* select + gestione gruppi (stesso filtro, utile su desktop) */
+  sel.innerHTML = [`<option value="all">Tutte le carte · ${cards.length}</option>`]
+    .concat(groups.map(g=>`<option value="${g.id}" ${ui.group===g.id?'selected':''}>🗂 ${esc(g.name)} · ${itemsInGroup(g.id)}</option>`))
+    .concat(groups.length ? [`<option value="none" ${ui.group==='none'?'selected':''}>📥 Senza gruppo · ${noGroup}</option>`] : [])
+    .join('');
+  sel.value = ui.group;
+  const n = ui.group==='all' ? cards.length : ui.group==='none' ? noGroup : itemsInGroup(ui.group);
+  el('groupHint').textContent = groups.length===0
+    ? `🗂 Nessun gruppo ancora: premi «Gestisci gruppi» e crea, ad esempio, Ronaldo, Messi, Maradona; poi assegna le carte dalla scheda dell'oggetto.`
+    : (ui.group !== 'all'
+        ? `${qta(n,'carta','carte')} in ${ui.group==='none' ? 'Senza gruppo' : '"' + groupName(ui.group) + '"'} · i totali qui sotto riguardano solo questo gruppo`
+        : (!assigned ? `Gruppi pronti: apri una carta e assegnala al suo gruppo dal campo «Gruppo».` : ''));
+  el('grpManageBtn').style.display = 'inline-flex';
+}
+/* riepilogo dei gruppi carte nella Dashboard */
+function renderGroupCard(){
+  const card = el('groupCard'), box = el('groupRows');
+  if(!card || !box) return;
+  const gs = cardGroups();
+  if(!gs.length){ card.style.display = 'none'; box.innerHTML = ''; return; }
+  card.style.display = '';
+  box.innerHTML = gs.map(g=>{
+    const a = agg(state.items.filter(i=>i.world==='carte' && i.group===g.id));
+    return `<div class="mini-row" style="cursor:pointer" onclick="openGroup('${g.id}')">
+      <div class="mini-thumb" style="background:rgba(124,92,255,.16)">🗂</div>
+      <div class="mini-info"><div class="n">${esc(g.name)}</div>
+        <div class="s">${qta(a.n,'carta','carte')} · ${qta(a.pieces,'pezzo','pezzi')} · ${eur(a.value)}</div></div>
+      <div class="mini-val">${signed(a.totalPL)}<span class="d ${plClass(a.totalPL)}">${pct(a.totPct)}</span></div></div>`;
+  }).join('') + `<div class="tip" style="margin-top:10px">I gruppi sono solo del macromondo <b>Carte</b>: tocca un gruppo per aprirlo nel Portafoglio.</div>`;
 }
 
 /* ================= RENDER: DASHBOARD ================= */
@@ -298,6 +449,7 @@ function renderDash(){
     el('topRows').innerHTML = `<div class="empty"><div class="big">📈</div>Nessuna performance.</div>`;
     el('botRows').innerHTML = `<div class="empty"><div class="big">📉</div>Nessuna performance.</div>`;
     el('recentRows').innerHTML = `<div class="empty"><div class="big">🧾</div>Nessun movimento registrato.</div>`;
+    renderGroupCard();
     return;
   }
 
@@ -332,13 +484,14 @@ function renderDash(){
         <div class="s">${a.n} oggetti · ${num(a.pieces)} pezzi · ${eur(a.value)}</div></div>
       <div class="mini-val">${signed(a.totalPL)}<span class="d ${plClass(a.totalPL)}">${pct(a.totPct)}</span></div></div>`;
   }).join('');
+  renderGroupCard();
 
   /* top / bottom in corso */
   const held = state.items.filter(i=>statsOf(i).remain>0).map(i=>({i,s:statsOf(i)}))
     .filter(x=>x.s.remCap>0 || x.s.market>0).sort((a,b)=>b.s.openPL-a.s.openPL);
   const row = x => `<div class="mini-row" onclick="openWorld('${x.i.world}')">
       <div class="mini-thumb" data-thumb="${(x.i.photos||[])[0]||''}">${(x.i.photos||[]).length?'':'📦'}</div>
-      <div class="mini-info"><div class="n">${esc(x.i.name)}</div>
+      <div class="mini-info"><div class="n">${esc(x.i.name)} ${groupTag(x.i.group)}</div>
         <div class="s">${WORLDS[x.i.world].icon} ${WORLDS[x.i.world].label} · ${eur(x.i.value)} cad. × ${x.s.remain}</div></div>
       <div class="mini-val">${signed(x.s.openPL)}<span class="d ${plClass(x.s.openPL)}">${pct(x.s.openPct)}</span></div></div>`;
   const top = held.slice(0,5), bot = held.filter(x=>x.s.openPL<0).slice(-5).reverse();
@@ -362,7 +515,7 @@ function ledger(){
   state.items.forEach(i=>{
     const s = statsOf(i);
     if(+i.qty>0 && i.purchaseDate) rows.push({
-      id:'p_'+i.id, type:'acquisto', itemId:i.id, date:i.purchaseDate, world:i.world, name:i.name,
+      id:'p_'+i.id, type:'acquisto', itemId:i.id, date:i.purchaseDate, world:i.world, name:i.name, group:i.group||'',
       qty:+i.qty, price:(+i.price||0)+(+(i.grading||0)), total:+i.qty*((+i.price||0)+(+(i.grading||0))),
       notes:i.notes||'', thumb:(i.photos||[])[0]||'', pl:-((+i.qty)*((+i.price||0)+(+(i.grading||0)))), plKind:'capitale'
     });
@@ -389,14 +542,18 @@ function thumbCell(i){
 }
 function renderPortfolio(){
   renderChips();
+  renderGroupBar();
   const q = (el('pfSearch').value||'').toLowerCase().trim();
   const rowsEl = el('pfRows');
+  const inGroup = i => ui.world!=='carte' || ui.group==='all' ? true : ui.group==='none' ? !i.group : i.group===ui.group;
+  const gTxt = i => ui.world==='carte' ? ' ' + groupName(i.group) : '';
 
   if(ui.tab==='open'){
     const from = el('openFrom').value, to = el('openTo').value;
     let list = state.items.filter(i=>i.world===ui.world && statsOf(i).remain>0)
       .filter(i=>dateOK(i.purchaseDate, from, to))
-      .filter(i=>!q || (i.name+' '+(i.notes||'')).toLowerCase().includes(q));
+      .filter(inGroup)
+      .filter(i=>!q || (i.name+' '+(i.notes||'')+gTxt(i)).toLowerCase().includes(q));
     list = sortList(list);
     el('pfCount').textContent = `${list.length} ${list.length===1?'oggetto':'oggetti'} in portafoglio`;
     el('pfHint').innerHTML = (from||to) ? `🔎 Totali calcolati sugli acquisti dal <b>${fmtDate(from)||'inizio'}</b> al <b>${fmtDate(to)||'oggi'}</b>.` : '';
@@ -422,8 +579,8 @@ function renderPortfolio(){
         lots.push({ s, i, pl, unit:st.unit });
       });
     });
-    lots = lots.filter(x=>dateOK(x.s.date, from, to))
-      .filter(x=>!q || (x.i.name+' '+(x.s.notes||'')).toLowerCase().includes(q));
+    lots = lots.filter(x=>inGroup(x.i)).filter(x=>dateOK(x.s.date, from, to))
+      .filter(x=>!q || (x.i.name+' '+(x.s.notes||'')+gTxt(x.i)).toLowerCase().includes(q));
     lots.sort((a,b)=>String(b.s.date).localeCompare(String(a.s.date)));
     const nObj = new Set(lots.map(x=>x.i.id)).size;
     el('pfCount').textContent = `${lots.length} ${lots.length===1?'vendita':'vendite'} · ${nObj} ${nObj===1?'oggetto':'oggetti'}`;
@@ -481,7 +638,7 @@ function rowOpen(i){
   const s = statsOf(i);
   return `<div class="tr body" style="--cols:${COLS.open}">
     <div class="td span"><div class="item-cell">${thumbCell(i)}<div style="min-width:0">
-        <div class="main-c">${esc(i.name)}</div>
+        <div class="main-c">${esc(i.name)} ${groupTag(i.group)}</div>
         <div class="sub-c">${eur(i.value)} cad. · ${i.grading>0?('grad. '+eur(i.grading)+' · '):''}${(i.photos||[]).length?('📷 '+i.photos.length+' foto'):''}</div>
       </div></div></div>
     <div class="td"><span class="lbl-m">Stato</span>${statusBadge(s)}</div>
@@ -504,7 +661,7 @@ function rowSold(x){
   const tail = st.remain>0 ? `ancora ${st.remain} pezzi in portafoglio` : 'completamente venduto';
   return `<div class="tr body" style="--cols:${COLS.sold}">
     <div class="td span"><div class="item-cell">${thumbCell(i)}<div style="min-width:0">
-        <div class="main-c">${esc(i.name)}</div>
+        <div class="main-c">${esc(i.name)} ${groupTag(i.group)}</div>
         <div class="sub-c">${tail}${(i.photos||[]).length?(' · 📷 '+i.photos.length):''}${s.notes?(' · '+esc(s.notes)):''}</div>
       </div></div></div>
     <div class="td"><span class="lbl-m">Venduto il</span><span style="color:var(--muted)">${fmtDate(s.date)}</span></div>
@@ -526,7 +683,7 @@ function renderMoves(){
   let list = ledger()
     .filter(m=>(!type || m.type===type) && (!world || m.world===world))
     .filter(m=>dateOK(m.date, from, to))
-    .filter(m=>!q || (m.name+' '+(m.notes||'')).toLowerCase().includes(q));
+    .filter(m=>!q || (m.name+' '+(m.notes||'')+(m.group?(' '+groupName(m.group)):'')).toLowerCase().includes(q));
   const acq = list.filter(m=>m.type==='acquisto').reduce((t,m)=>t+m.total,0);
   const ven = list.filter(m=>m.type==='vendita');
   const inc = ven.reduce((t,m)=>t+m.total,0);
@@ -625,6 +782,29 @@ document.addEventListener('keydown', e=>{
 function fillWorldSelect(sel, cur){
   sel.innerHTML = WK.map(w=>`<option value="${w}" ${w===cur?'selected':''}>${WORLDS[w].icon} ${WORLDS[w].label}</option>`).join('');
 }
+function fillGroupSelect(sel, cur){
+  if(!sel) return;
+  const gs = state.groups||[];
+  sel.innerHTML = `<option value="">— Nessun gruppo —</option>` +
+    gs.map(g=>`<option value="${g.id}" ${g.id===cur?'selected':''}>🗂 ${esc(g.name)}${itemsInGroup(g.id)?` (${itemsInGroup(g.id)})`:''}</option>`).join('') +
+    `<option value="__new">➕ Nuovo gruppo…</option>`;
+  if(cur && gs.some(g=>g.id===cur)) sel.value = cur;
+  sel.dataset.prev = sel.value;
+}
+/* dal campo «Gruppo» della carta: «➕ Nuovo gruppo…» crea il gruppo al volo e lo assegna */
+function groupSelectChanged(sel){
+  if(sel.value !== '__new'){ sel.dataset.prev = sel.value; return; }
+  const nome = String(prompt('Nome del nuovo gruppo (es. Ronaldo):') || '').trim();
+  const id = nome ? addGroup(nome) : null;          // addGroup lo seleziona già, se la scheda è aperta
+  sel.value = id || sel.dataset.prev || '';
+  sel.dataset.prev = sel.value;
+}
+function syncGroupField(){
+  const wrap = el('iGroupWrap'); if(!wrap) return;
+  const isCards = el('iWorld').value === 'carte';
+  wrap.style.display = isCards ? '' : 'none';
+  if(isCards) fillGroupSelect(el('iGroup'), el('iGroup').value);
+}
 function openItem(id){
   const isNew = !id;
   const i = isNew ? {} : itemById(id);
@@ -640,6 +820,8 @@ function openItem(id){
   el('iGrade').value = i.grading ?? '';
   el('iValue').value = i.value ?? '';
   el('iNotes').value = i.notes||'';
+  fillGroupSelect(el('iGroup'), i.group||'');
+  syncGroupField();
   el('photoWrap').style.display = isNew ? 'none' : 'block';
   el('photoHint').textContent = isNew ? '💾 Salva prima l’oggetto, poi potrai aggiungere le foto.' : '';
   if(!isNew) renderGallery(i);
@@ -669,7 +851,8 @@ function saveItem(ev){
     price: Math.max(0, numParse(el('iPrice').value)),
     grading: Math.max(0, numParse(el('iGrade').value)),
     value: Math.max(0, numParse(el('iValue').value)),
-    notes: el('iNotes').value.trim()
+    notes: el('iNotes').value.trim(),
+    group: el('iWorld').value === 'carte' ? (el('iGroup').value || '') : ''
   };
   if(!d.name) return toast('Inserisci il nome dell’oggetto', true);
   if(id){
@@ -682,6 +865,7 @@ function saveItem(ev){
     state.items.push({ id:uid(), photos:[], createdAt:today(), ...d });
     toast('Acquisto registrato ✓');
   }
+  state = normalizeState(state);
   saveState(); closeModal('itemModal'); renderAll();
 }
 async function deleteItem(id){
@@ -689,9 +873,18 @@ async function deleteItem(id){
   const s = statsOf(i);
   if(!confirm(`Eliminare "${i.name}"?` + (s.lots.length?`\nVerranno eliminate anche ${s.lots.length} vendite collegate.`:'') + `\nLe foto verranno cancellate.`)) return;
   for(const p of (i.photos||[])){ try{ await idbDel(p); }catch(e){} }
+  revokePhotoUrls(i.photos);
   state.sales = state.sales.filter(x=>x.itemId!==id);
   state.items = state.items.filter(x=>x.id!==id);
   saveState(); toast('Oggetto eliminato'); renderAll();
+}
+function revokePhotoUrls(ids){
+  (ids||[]).forEach(p=>{
+    ['thumb','full'].forEach(k=>{
+      const key = p+':'+k;
+      if(urlCache.has(key)){ try{ URL.revokeObjectURL(urlCache.get(key)); }catch(e){} urlCache.delete(key); }
+    });
+  });
 }
 
 /* ---------- aggiorna valore ---------- */
@@ -699,7 +892,7 @@ let valTarget = null;
 function openValue(id){
   const i = itemById(id); if(!i) return;
   valTarget = id;
-  const s = statsOf(id);
+  const s = statsOf(i);
   el('valTitle').textContent = i.name;
   el('valSub').textContent = `Acquistato a ${eur(i.price)}${i.grading>0?(' + gradazione '+eur(i.grading)):''} · ${s.remain} pezzi in portafoglio`;
   el('vValue').value = i.value ?? '';
@@ -728,11 +921,12 @@ function saveValue(ev){
 let sellItem = null, sellLot = null;
 function openSell(itemId, lotId){
   const i = itemById(itemId); if(!i) return;
-  sellItem = itemId; sellLot = lotId||null;
+  sellItem = itemId; sellLot = lotId || null;
   const s = statsOf(i);
   const lot = lotId ? s.lots.find(x=>x.id===lotId) : null;
+  if(lotId && !lot){ sellLot = null; return toast('Questa vendita non esiste più', true); }
   el('sellTitle').textContent = lotId ? 'Modifica vendita' : 'Vendi';
-  el('sellSub').textContent = `${i.name} · ${worldLabel(i.world)} · costo ${eur(s.unit)} cad.`;
+  el('sellSub').textContent = `${i.name}${i.world==='carte' && i.group ? (' · ' + groupName(i.group)) : ''} · ${worldLabel(i.world)} · costo ${eur(s.unit)} cad.`;
   el('sellAvail').textContent = lotId ? `Disponibile: ${s.remain + (+lot.qty)} pezzi` : `Disponibili: ${s.remain} pezzi`;
   el('sDate').value = lot ? lot.date : today();
   el('sQty').value  = lot ? lot.qty : s.remain;
@@ -767,6 +961,7 @@ function saveSell(ev){
   if(price <= 0) return toast('Inserisci il prezzo di vendita', true);
   if(sellLot){
     const lot = state.sales.find(x=>x.id===sellLot);
+    if(!lot) return toast('Questa vendita non esiste più', true);
     Object.assign(lot, { date, qty, price, notes });
     toast('Vendita aggiornata ✓');
   } else {
@@ -820,7 +1015,8 @@ function renderGallery(i){
   const ids = i.photos||[];
   el('gallery').innerHTML = ids.map((p,idx)=>`<div class="ph" data-full="${p}" onclick="openLightbox('${i.id}',${idx})">
       <button class="x" onclick="event.stopPropagation();removePhoto('${i.id}','${p}')">✕</button></div>`).join('') +
-    `<button class="add" type="button" onclick="el('photoFile').click()">＋<small>FOTO</small></button>`;
+    `<button class="add" type="button" onclick="el('photoCam').click()">📷<small>CAMERA</small></button>
+     <button class="add" type="button" onclick="el('photoFile').click()">🖼<small>GALLERIA</small></button>`;
   el('gallery').querySelectorAll('[data-full]').forEach(async n=>{
     const u = await photoURL(n.dataset.full,'thumb').catch(()=>null);
     if(u) n.style.backgroundImage = `url(${u})`;
@@ -828,57 +1024,77 @@ function renderGallery(i){
 }
 async function addPhotos(itemId, files){
   const i = itemById(itemId); if(!i) return;
-  let ok = 0, fail = 0;
+  let ok = 0, fail = 0, err = '';
   for(const f of files){
-    if(!f.type.startsWith('image/')){ fail++; continue; }
+    if(!f.type.startsWith('image/')){ fail++; err = err || 'il file non è un\'immagine'; continue; }
     try{
       const { full, thumb, w, h } = await compressImage(f);
       const id = uid();
       await idbPut(id, { full, thumb, w, h, size:full.size, name:i.name, at:Date.now() });
       (i.photos = i.photos||[]).push(id);
       ok++;
-    }catch(e){ console.warn('foto', e); fail++; }
+    }catch(e){ console.warn('foto', e); fail++; err = err || String((e && e.message) || e); }
   }
   saveState(); renderGallery(i); hydratePhotos(document.querySelector('.modal-back.open'));
-  toast(ok ? `${ok} foto aggiunte ✓` + (fail?` · ${fail} scartate`:'') : 'Nessuna foto valida', !ok);
+  if(ok) toast(`${ok} foto ${ok===1?'aggiunta':'aggiunte'} ✓` + (fail?` · ${fail} scartate`:''));
+  else toast('Foto non salvata: ' + (err || 'formato non leggibile'), true);
 }
 function compressImage(file){
   return new Promise((resolve,reject)=>{
     const url = URL.createObjectURL(file);
     const img = new Image();
+    const failMsg = () => /hei[cf]/i.test(file.type||'')
+      ? 'HEIC non leggibile: in Impostazioni iPhone ▸ Camera ▸ Formati scegli «Compatibile»'
+      : 'immagine non leggibile';
     img.onload = () => {
       URL.revokeObjectURL(url);
-      const paint = (w0,h0) => {
-        const mk = max => {
-          const r = Math.min(1, max/Math.max(w0,h0));
-          const c = document.createElement('canvas');
-          c.width = Math.max(1,Math.round(w0*r)); c.height = Math.max(1,Math.round(h0*r));
-          c.getContext('2d').drawImage(img,0,0,c.width,c.height);
-          return c;
-        };
-        const toBlob = c => new Promise(res=>c.toBlob(b=>res(b),'image/jpeg',0.72));
-        Promise.all([toBlob(mk(1280)), toBlob(mk(240))]).then(([full,thumb])=>{
-          if(!full) return reject(new Error('compressione fallita'));
-          resolve({ full, thumb, w:w0, h:h0 });
-        });
+      let w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
+      if(!w0 || !h0){ try{ URL.revokeObjectURL(url); }catch(e){} return reject(new Error('immagine vuota')); }
+      /* iOS si blocca con canvas enormi (panoramiche, raffiche): riduciamo prima di disegnare */
+      const MAXPX = 12e6;
+      if(w0*h0 > MAXPX){ const r = Math.sqrt(MAXPX/(w0*h0)); w0 = Math.round(w0*r); h0 = Math.round(h0*r); }
+      const mk = max => {
+        const r = Math.min(1, max/Math.max(w0,h0));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1,Math.round(w0*r)); c.height = Math.max(1,Math.round(h0*r));
+        const g = c.getContext('2d');
+        g.fillStyle = '#ffffff'; g.fillRect(0,0,c.width,c.height);   // il JPEG non ha trasparenza
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(img,0,0,c.width,c.height);
+        return c;
       };
-      paint(img.naturalWidth, img.naturalHeight);
+      const toBlob = c => new Promise(res=>{ try{ c.toBlob(b=>res(b),'image/jpeg',0.72); }catch(e){ res(null); } });
+      try{
+        Promise.all([toBlob(mk(1280)), toBlob(mk(240))]).then(
+          ([full,thumb])=>{
+            if(!full) return reject(new Error('compressione fallita: riprova con una foto più piccola'));
+            resolve({ full, thumb, w:img.naturalWidth, h:img.naturalHeight });
+          },
+          e => reject(new Error(String((e && e.message) || e)))
+        );
+      }catch(e){ reject(new Error('immagine troppo grande per questo telefono')); }
     };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('immagine non leggibile')); };
+    img.onerror = () => { try{ URL.revokeObjectURL(url); }catch(e){} reject(new Error(failMsg())); };
     img.src = url;
   });
 }
-el('photoFile').addEventListener('change', e=>{
+function onPhotoPick(e){
   const files = [...(e.target.files||[])];
-  const id = el('editItemId').value;
-  if(files.length && id) addPhotos(id, files);
   e.target.value = '';
-});
+  const id = el('editItemId').value;
+  if(!files.length) return;
+  if(!document.getElementById('itemModal').classList.contains('open') && !id)
+    return toast('Apri la scheda di un oggetto salvato per aggiungere foto', true);
+  if(!id) return toast('Salva prima l’oggetto, poi potrai aggiungere le foto', true);
+  addPhotos(id, files);
+}
+el('photoFile').addEventListener('change', onPhotoPick);
+if(el('photoCam')) el('photoCam').addEventListener('change', onPhotoPick);
 async function removePhoto(itemId, pid){
   const i = itemById(itemId); if(!i) return;
   i.photos = (i.photos||[]).filter(p=>p!==pid);
   try{ await idbDel(pid); }catch(e){}
-  urlCache.delete(pid+':thumb'); urlCache.delete(pid+':full');
+  revokePhotoUrls([pid]);
   const node = document.querySelector(`.ph[data-full="${pid}"]`); if(node) node.remove();
   saveState(); renderGallery(i); toast('Foto eliminata');
 }
@@ -912,13 +1128,35 @@ document.addEventListener('keydown', e=>{
 });
 
 /* ================= EXPORT / IMPORT ================= */
-const fileSave = (blob, name) => {
+const fileSave = async (blob, name) => {
+  /* iPhone/iPad: la condivisione nativa è il modo più affidabile per salvare su File */
+  try{
+    if(typeof File === 'function' && navigator.canShare && navigator.canShare({ files:[new File([blob],name,{type:blob.type})] })){
+      await navigator.share({ files:[new File([blob],name,{type:blob.type})], title:'Portafoglio Collezionismo' });
+      return 'shared';
+    }
+  }catch(e){ if(e && e.name === 'AbortError') return 'cancelled'; }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+  return 'download';
 };
 const dataURLfromBlob = b => new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsDataURL(b); });
+/* data:URL → Blob senza usare fetch() (che su alcuni Safari non lo supporta) */
+function dataURLtoBlob(u){
+  const t = String(u||'');
+  if(!/^data:/.test(t)) throw new Error('not a data url');
+  const comma = t.indexOf(','); if(comma<0) throw new Error('data url vuoto');
+  const meta = t.slice(5,comma), body = t.slice(comma+1);
+  const mime = (meta.split(';')[0] || 'application/octet-stream');
+  if(/;base64/i.test(meta)){
+    const bin = atob(body.replace(/\s/g,'')), arr = new Uint8Array(bin.length);
+    for(let k=0;k<bin.length;k++) arr[k] = bin.charCodeAt(k);
+    return new Blob([arr],{type:mime});
+  }
+  return new Blob([decodeURIComponent(body)],{type:mime});
+}
 
 async function exportData(withPhotos=true){
   const photoMap = {};
@@ -931,28 +1169,34 @@ async function exportData(withPhotos=true){
     }
   }
   const payload = { app:'portafoglio-collezionismo', version:APP_VER, exportedAt:new Date().toISOString(),
-                    worlds:Object.keys(WORLDS), items:state.items, sales:state.sales, photos:withPhotos?photoMap:undefined };
-  fileSave(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),
-    `portafoglio-${today()}${withPhotos?'':'-senza-foto'}.json`);
+                    worlds:Object.keys(WORLDS), groups:state.groups||[], items:state.items, sales:state.sales,
+                    photos:withPhotos?photoMap:undefined };
+  let res = 'download';
+  try{
+    res = await fileSave(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),
+      `portafoglio-${today()}${withPhotos?'':'-senza-foto'}.json`);
+  }catch(e){ return toast('Export annullato', true); }
+  if(res === 'cancelled') return toast('Export annullato');
   try{ localStorage.setItem(LS_KEY+':export', String(Date.now())); }catch(e){}
-  toast('Backup esportato ✓');
+  toast(res === 'shared' ? 'Backup condiviso ✓ (scegli "Salva su File")' : 'Backup esportato ✓');
   renderSecurity();
 }
 async function exportCSV(){
   const sep = ';';
-  const head = ['Macromondo','Nome','Data acquisto','Quantità','Prezzo acquisto cad.','Gradazione cad.','Costo unitario',
+  const n2 = v => String((+v||0).toFixed(2)).replace('.', ',');   // virgola decimale: Excel in italiano legge i numeri
+  const head = ['Macromondo','Gruppo','Nome','Data acquisto','Quantità','Prezzo acquisto cad.','Gradazione cad.','Costo unitario',
     'Valore attuale cad.','Capitale totale','Pezzi venduti','Pezzi in portafoglio','Valore in portafoglio','P/L non realizzato','P/L realizzato','P/L totale','P/L %','Stato','Note'];
   const rows = [head];
   WK.forEach(w=>state.items.filter(i=>i.world===w).forEach(i=>{
     const s = statsOf(i);
-    rows.push([WORLDS[w].label, i.name, fmtDate(i.purchaseDate), i.qty, i.price.toFixed(2), (+i.grading||0).toFixed(2),
-      s.unit.toFixed(2), (+i.value||0).toFixed(2), s.cap.toFixed(2), s.soldQty, s.remain, s.market.toFixed(2),
-      s.openPL.toFixed(2), s.realiz.toFixed(2), s.totalPL.toFixed(2), (s.totPct??0).toFixed(1)+'%',
+    rows.push([WORLDS[w].label, i.world==='carte' ? (groupName(i.group)||'—') : '—', i.name, fmtDate(i.purchaseDate), +i.qty||0,
+      n2(i.price), n2(i.grading), n2(s.unit), n2(i.value), n2(s.cap), s.soldQty, s.remain, n2(s.market),
+      n2(s.openPL), n2(s.realiz), n2(s.totalPL), String((s.totPct??0).toFixed(1)).replace('.',',')+'%',
       s.status==='sold'?'Venduto':s.status==='partial'?'Vendita parziale':'In portafoglio', i.notes||'']);
   }));
   const L = rows.map(r=>r.map(c=>{const s=String(c??'');return /[;"\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;}).join(sep)).join('\r\n');
-  fileSave(new Blob(['\ufeff'+L],{type:'text/csv;charset=utf-8'}), `portafoglio-oggetti-${today()}.csv`);
-  toast('CSV esportato ✓');
+  const res = await fileSave(new Blob(['\ufeff'+L],{type:'text/csv;charset=utf-8'}), `portafoglio-oggetti-${today()}.csv`);
+  if(res !== 'cancelled') toast('CSV esportato ✓');
 }
 function importData(ev){
   const f = ev.target.files[0]; if(!f) return;
@@ -960,41 +1204,52 @@ function importData(ev){
   r.onload = async () => {
     try{
       const s = JSON.parse(r.result);
-      const items = Array.isArray(s.items) ? s.items : Array.isArray(s.cards) ? null : null;
-      if(!items && !Array.isArray(s.cards)) throw new Error('formato');
+      if(!Array.isArray(s.items) && !Array.isArray(s.cards)) throw new Error('formato');
+      const nOggetti = Array.isArray(s.items) ? s.items.length : (s.cards||[]).length;
+      if(state.items.length && !confirm(`L'import SOSTITUISCE quello che hai adesso:\n` +
+        `ora: ${qta(state.items.length,'oggetto','oggetti')} · ${qta(state.sales.length,'vendita','vendite')}\n` +
+        `nel file: ${qta(nOggetti,'oggetto','oggetti')}\n\nLe foto del file verranno ricaricate. Procedere?`)){
+        ev.target.value = ''; return;
+      }
       if(!Array.isArray(s.items)){   // vecchio backup v1
         localStorage.setItem(LS_OLD, JSON.stringify({cards:s.cards, moves:s.moves||[]}));
-        state = { items:[], sales:[] };
+        state = { items:[], sales:[], groups:[] };
         if(!migrateV1()) throw new Error('vuoto');
         toast('Backup vecchio formato importato e convertito ✓');
       } else {
-        state.items = items.map(i=>({ ...i, world:WORLDS[i.world]?i.world:'carte', photos:Array.isArray(i.photos)?i.photos:[] }));
-        state.sales = (s.sales||[]).filter(x=>state.items.some(i=>i.id===x.itemId));
+        state.groups = Array.isArray(s.groups) ? s.groups.filter(g=>g && g.id && g.name).map(g=>({ id:String(g.id), name:String(g.name).slice(0,40) })) : [];
+        state.items = s.items;
+        state.sales = Array.isArray(s.sales) ? s.sales : [];
+        state = normalizeState(state);
         const pm = s.photos || {};
         const ids = Object.keys(pm);
         if(ids.length){
-          let n = 0;
+          let n = 0, bad = 0;
           for(const id of ids){
             try{
-              const b = await (await fetch(pm[id])).blob();
+              const b = dataURLtoBlob(pm[id]);
               const { full, thumb } = await compressImage(new File([b],'f.jpg',{type:b.type||'image/jpeg'}));
               await idbPut(id, { full, thumb, w:0, h:0, size:full.size, at:Date.now() });
               n++;
-            }catch(e){}
+            }catch(e){ bad++; }
           }
-          toast(`Importati ${state.items.length} oggetti e ${n} foto ✓`);
+          toast(`Importati ${state.items.length} oggetti e ${n} foto ✓` + (bad?` · ${bad} foto non leggibili`:''));
         } else toast(`Importati ${state.items.length} oggetti ✓`);
       }
+      ui.group = 'all';
+      if(!WORLDS[ui.world]) ui.world = WK[0];
+      urlCache.forEach(u=>{ try{ URL.revokeObjectURL(u); }catch(e){} }); urlCache.clear();
       saveState(); renderAll();
     }catch(e){ toast('File di backup non valido ✗', true); }
     ev.target.value = '';
   };
+  r.onerror = () => { toast('Impossibile leggere il file', true); ev.target.value=''; };
   r.readAsText(f);
 }
 function resetAll(){
   if(!confirm('CANCELLARE TUTTO?\nOggetti, vendite e foto verranno eliminati definitivamente.\nPrima fai un backup con ⬇ Esporta.')) return;
   if(!confirm('Confermi davvero? Questa azione è irreversibile.')) return;
-  state = { items:[], sales:[] };
+  state = { items:[], sales:[], groups:[] };
   localStorage.removeItem(LS_KEY);
   localStorage.removeItem(LS_KEY+':save');
   lastSave = 0; updateSaveBadge();
@@ -1009,7 +1264,7 @@ async function restoreMirror(){
     `${qta(m.items.length,'oggetto','oggetti')}, ${qta((m.sales||[]).length,'vendita','vendite')}.\n` +
     `Sostituisce ciò che c'è adesso (${qta(state.items.length,'oggetto','oggetti')}, ${qta(state.sales.length,'vendita','vendite')}).`);
   if(!ok) return;
-  state = { items:m.items, sales:Array.isArray(m.sales)?m.sales:[] };
+  state = normalizeState({ items:m.items, sales:Array.isArray(m.sales)?m.sales:[], groups:Array.isArray(m.groups)?m.groups:state.groups });
   saveState(); renderAll();
   toast('Copia automatica ripristinata ✓');
 }
@@ -1041,6 +1296,11 @@ function init(){
   askPersistent();
   el('mvWorld').innerHTML = '<option value="">Tutti i macromondi</option>' + WK.map(w=>`<option value="${w}">${WORLDS[w].icon} ${WORLDS[w].label}</option>`).join('');
   ['pfSearch','openFrom','openTo','soldFrom','soldTo'].forEach(id=>el(id).addEventListener('input', renderPortfolio));
+  if(el('grpSel')) el('grpSel').addEventListener('change', e=>setGroup(e.target.value));
+  if(el('grpManageBtn')) el('grpManageBtn').addEventListener('click', openGroupManager);
+  if(el('gmAdd')) el('gmAdd').addEventListener('click', addGroupFromInput);
+  if(el('gmName')) el('gmName').addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); addGroupFromInput(); }});
+  el('iWorld').addEventListener('change', syncGroupField);
   ['mvSearch','mvType','mvWorld','mvFrom','mvTo'].forEach(id=>el(id).addEventListener('input', renderMoves));
   el('sortSel').addEventListener('change', e=>{ ui.sort = e.target.value; renderPortfolio(); });
   document.querySelectorAll('[data-page]').forEach(b=>b.addEventListener('click', ()=>go(b.dataset.page)));

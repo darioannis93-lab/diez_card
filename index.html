@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="it" data-ver="2.1.1">
+<html lang="it" data-ver="2.2.0">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1">
@@ -59,6 +59,7 @@
       <div class="stats" id="statsBox"></div>
       <div class="card"><h3>Allocazione per macromondo <small>valore di mercato</small></h3><div id="allocBox"></div></div>
       <div class="card"><h3>Macromondi <small>tocca per aprire</small></h3><div id="worldRows"></div></div>
+      <div class="card" id="groupCard" style="display:none"><h3>🗂 Gruppi carte <small>tocca per aprire</small></h3><div id="groupRows"></div></div>
       <div class="grid2">
         <div class="card"><h3>📈 Migliori 5 in portafoglio</h3><div id="topRows"></div></div>
         <div class="card"><h3>📉 Peggiori 5 in portafoglio</h3><div id="botRows"></div></div>
@@ -75,6 +76,16 @@
 
       <div class="chips" id="chips"></div>
 
+      <!-- gruppi carte: sottocartelle personalizzate (solo macromondo Carte) -->
+      <div class="gbar" id="groupFilters">
+        <div class="gbar-top">
+          <select id="grpSel" title="Mostra solo un gruppo di carte"></select>
+          <button class="btn btn-ghost btn-sm" type="button" id="grpManageBtn">🗂 Gestisci gruppi</button>
+        </div>
+        <div class="gchips" id="groupRow"></div>
+        <div class="gbar-hint" id="groupHint"></div>
+      </div>
+
       <div class="tabs" id="statusTabs">
         <button class="tab active" data-tab="open">📥 In portafoglio</button>
         <button class="tab" data-tab="sold">📤 Venduti</button>
@@ -82,7 +93,7 @@
 
       <!-- filtri: in portafoglio -->
       <div class="filters" id="filtersOpen">
-        <div class="search-box"><span class="s-ic">🔍</span><input id="pfSearch" placeholder="Cerca per nome o nota…" autocomplete="off"></div>
+        <div class="search-box"><span class="s-ic">🔍</span><input id="pfSearch" placeholder="Cerca per nome, nota o gruppo…" autocomplete="off"></div>
         <select id="sortSel" title="Ordina">
           <option value="date_desc">Data acquisto ↓</option>
           <option value="date_asc">Data acquisto ↑</option>
@@ -101,7 +112,7 @@
 
       <!-- filtri: venduti -->
       <div class="filters" id="filtersSold" style="display:none">
-        <div class="search-box"><span class="s-ic">🔍</span><input id="soldSearch2" placeholder="Cerca per nome o nota…" autocomplete="off" oninput="document.getElementById('pfSearch').value=this.value;renderPortfolio()"></div>
+        <div class="search-box"><span class="s-ic">🔍</span><input id="soldSearch2" placeholder="Cerca per nome, nota o gruppo…" autocomplete="off" oninput="document.getElementById('pfSearch').value=this.value;renderPortfolio()"></div>
         <div class="date-range">
           <input type="date" id="soldFrom" title="Venduti dal"><span>→</span><input type="date" id="soldTo" title="Venduti al">
         </div>
@@ -119,7 +130,7 @@
         <div class="head-actions"><button class="btn btn-ghost" onclick="exportCSV()">⬇ CSV</button></div>
       </div>
       <div class="filters">
-        <div class="search-box"><span class="s-ic">🔍</span><input id="mvSearch" placeholder="Cerca per oggetto o nota…" autocomplete="off"></div>
+        <div class="search-box"><span class="s-ic">🔍</span><input id="mvSearch" placeholder="Cerca per oggetto, nota o gruppo…" autocomplete="off"></div>
         <select id="mvType"><option value="">Acquisti e vendite</option><option value="acquisto">Solo acquisti</option><option value="vendita">Solo vendite</option></select>
         <select id="mvWorld"><option value="">Tutti i macromondi</option></select>
         <div class="date-range"><input type="date" id="mvFrom" title="Movimenti dal"><span>→</span><input type="date" id="mvTo" title="Movimenti al"></div>
@@ -208,6 +219,10 @@
         <div class="f-grid">
           <div class="f-group full"><label>Macromondo *</label><select id="iWorld"></select></div>
           <div class="f-group full"><label>Nome oggetto *</label><input id="iName" placeholder="Es. Charizard Base Set / Box Lorcana / Retro Gamer 42 / Zelda Ocarina"></div>
+          <div class="f-group full" id="iGroupWrap"><label>Gruppo (solo carte)</label>
+            <select id="iGroup" onchange="groupSelectChanged(this)"></select>
+            <div class="tip">Sottocartella a tua scelta: es. <b>Ronaldo</b>, <b>Messi</b>, <b>Maradona</b>. I gruppi si creano dal Portafoglio ▸ <b>🗂 Gestisci gruppi</b>.</div>
+          </div>
           <div class="f-group"><label>Data acquisto</label><input type="date" id="iDate"></div>
           <div class="f-group"><label>Pezzi</label><input id="iQty" type="number" min="1" step="1" value="1" inputmode="numeric"></div>
           <div class="f-group"><label>Prezzo acquisto (€ cad.) *</label><input id="iPrice" placeholder="0,00" inputmode="decimal"></div>
@@ -278,6 +293,27 @@
   </div>
 </div>
 
+<!-- ============ MODAL GRUPPI CARTE ============ -->
+<div class="modal-back" id="groupModal">
+  <div class="modal">
+    <div class="modal-head">
+      <div><h3>🗂 Gruppi carte</h3><div class="sub" id="gmCount"></div></div>
+      <button class="modal-close" type="button" onclick="closeModal('groupModal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="tip" style="margin-bottom:12px">Le sottocartelle che preferisci tu per dividere le carte: ad esempio <b>Ronaldo</b>, <b>Messi</b>, <b>Maradona</b>. Poi assegna ogni carta al suo gruppo dal campo <b>Gruppo</b> della scheda dell'oggetto.</div>
+      <div class="gm-add">
+        <input id="gmName" placeholder="Nome del nuovo gruppo…" maxlength="40" autocomplete="off">
+        <button class="btn btn-primary" type="button" id="gmAdd">＋ Crea</button>
+      </div>
+      <div id="gmList"></div>
+    </div>
+    <div class="modal-foot" style="border:none;padding:18px 0 0">
+      <button type="button" class="btn btn-ghost" onclick="closeModal('groupModal')">Chiudi</button>
+    </div>
+  </div>
+</div>
+
 <!-- ============ LIGHTBOX FOTO ============ -->
 <div class="lightbox" id="lightbox">
   <div class="lb-top">
@@ -294,6 +330,8 @@
 
 <div class="toast" id="toast"></div>
 <input type="file" id="photoFile" accept="image/*" multiple style="display:none">
+<!-- input separato per la fotocamera: su iPhone apre direttamente la retrocamera -->
+<input type="file" id="photoCam" accept="image/*" capture="environment" style="display:none">
 <input type="file" id="importFile" accept="application/json,.json" style="display:none" onchange="importData(event)">
 <script src="app.js"></script>
 </body>
