@@ -13,7 +13,7 @@ const WORLDS = {
 const WK = Object.keys(WORLDS);
 const LS_KEY   = 'portafoglioApp_v2';
 const LS_OLD   = 'cardPortfolio_v1';   // vecchio archivio da migrare
-const APP_VER  = '2.0.0';
+const APP_VER  = '2.1.0';
 
 let state = { items: [], sales: [] };
 
@@ -25,10 +25,15 @@ const eur0 = n => (n===null||n===undefined||isNaN(n)) ? '—'
   : '€ ' + Number(n).toLocaleString('it-IT',{maximumFractionDigits:0});
 const pct = n => (n===null||n===undefined||!isFinite(n)) ? '—' : (n>=0?'+':'') + n.toFixed(1) + '%';
 const num = n => Number(n||0).toLocaleString('it-IT');
+const qta = (n, sing, plur) => `${num(n)} ${n===1?sing:plur}`;
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const today = () => { const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
 const fmtDate = d => { if(!d) return '—'; const p=String(d).split('-'); return p.length===3 ? `${p[2]}/${p[1]}/${p[0]}` : d; };
+const fmtTime = ts => { if(!ts) return 'mai'; const d=new Date(ts);
+  return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); };
+const fmtWhen = ts => { if(!ts) return 'mai'; const d=new Date(ts);
+  return `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()} ${fmtTime(ts)}`; };
 
 /* accetta 1.234,56 | 12,5 | 12.5 | € 12 5 */
 function numParse(v){
@@ -49,15 +54,19 @@ function toast(msg, isErr){
   clearTimeout(t._t); t._t = setTimeout(()=>{ t.className = 'toast'; }, 2600);
 }
 
-/* ================= ARCHIVIO FOTO (IndexedDB) ================= */
-const DB_NAME='portafoglioFotoDB', DB_VER=1, STORE='photos';
+/* ================= ARCHIVIO FOTO + COPIA AUTOMATICA (IndexedDB) ================= */
+const DB_NAME='portafoglioFotoDB', DB_VER=2, STORE='photos', BK='bkup';
 let dbp = null;
 function db(){
   if(dbp) return dbp;
   dbp = new Promise((res,rej)=>{
     if(!('indexedDB' in window)) return rej(new Error('IndexedDB non disponibile'));
     const r = indexedDB.open(DB_NAME, DB_VER);
-    r.onupgradeneeded = () => { if(!r.result.objectStoreNames.contains(STORE)) r.result.createObjectStore(STORE); };
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      if(!d.objectStoreNames.contains(STORE)) d.createObjectStore(STORE);
+      if(!d.objectStoreNames.contains(BK))    d.createObjectStore(BK);
+    };
     r.onsuccess = () => res(r.result);
     r.onerror   = () => rej(r.error);
   });
@@ -89,10 +98,87 @@ async function idbClear(){
     t.oncomplete=()=>res(); t.onerror=()=>rej(t.error); });
 }
 
-/* stato in localStorage */
+/* stato in localStorage — salvataggio automatico a OGNI modifica (+ copia in IndexedDB) */
+let lastSave = 0;
 function saveState(){
   try{ localStorage.setItem(LS_KEY, JSON.stringify(state)); }
   catch(e){ toast('Memoria piena: esporta un backup', true); }
+  lastSave = Date.now();
+  try{ localStorage.setItem(LS_KEY+':save', String(lastSave)); }catch(e){}
+  updateSaveBadge();
+  mirror();
+}
+function updateSaveBadge(){
+  const t = lastSave ? 'salvato ' + fmtTime(lastSave) : '';
+  ['saveBadge','saveBadge2'].forEach(id=>{ const n=el(id); if(n) n.textContent = t; });
+}
+
+/* copia automatica in un archivio separato (IndexedDB): secondo salvataggio indipendente */
+let _mirroring = false, _mirrorDirty = false;
+async function mirror(){
+  if(_mirroring){ _mirrorDirty = true; return; }
+  _mirroring = true;
+  try{
+    do{
+      _mirrorDirty = false;
+      const snapshot = JSON.stringify({ at:Date.now(), items:state.items, sales:state.sales });
+      const d = await db();
+      await new Promise((res,rej)=>{
+        const t = d.transaction(BK,'readwrite');
+        t.objectStore(BK).put(JSON.parse(snapshot), 'auto');
+        t.oncomplete = res; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+      });
+    } while(_mirrorDirty);
+  }catch(e){}
+  _mirroring = false;
+}
+async function readMirror(){
+  try{
+    const d = await db();
+    return await new Promise((res,rej)=>{
+      const t = d.transaction(BK,'readonly'); const q = t.objectStore(BK).get('auto');
+      q.onsuccess = () => res(q.result||null); q.onerror = () => rej(q.error);
+    });
+  }catch(e){ return null; }
+}
+/* se l'archivio principale risulta vuoto ma la copia automatica no → proponi il recupero */
+async function checkMirror(){
+  const hasLocal = !!localStorage.getItem(LS_KEY);
+  if(hasLocal && state.items.length) return;
+  const m = await readMirror();
+  if(!m || !Array.isArray(m.items) || !m.items.length) return;
+  const ok = confirm(`Ho trovato una COPIA AUTOMATICA del ${fmtWhen(m.at)}:\n` +
+    `${qta(m.items.length,'oggetto','oggetti')}, ${qta((m.sales||[]).length,'vendita','vendite')}.\n\n` +
+    `L'archivio principale risulta vuoto (${hasLocal?'salvataggio corrotto':'nessun archivio locale'}).\n` +
+    `Vuoi recuperarla adesso?\n\n` +
+    `(Se hai svuotato tutto di proposito, premi Annulla.)`);
+  if(!ok) return;
+  state = { items:m.items, sales:Array.isArray(m.sales)?m.sales:[] };
+  saveState(); renderAll();
+  toast('Copia recuperata dalla copia automatica ✓');
+}
+/* verifica che il dispositivo possa davvero salvare (in navigazione anonima/no non si può) */
+function storageCheck(){
+  try{
+    const k = '__test_' + Date.now();
+    localStorage.setItem(k, '1'); localStorage.removeItem(k);
+    return true;
+  }catch(e){ return false; }
+}
+function storageGuard(){
+  if(storageCheck()) return true;
+  const w = el('storageWarn');
+  if(w){
+    w.style.display = 'block';
+    w.innerHTML = '<b>⚠️ Questo browser sta bloccando i salvataggi.</b> ' +
+      'Se sei in <b>navigazione anonima</b> (o con i dati dei siti web disattivati), tutto quello che scrivi ' +
+      '<b>sparisce chiudendo l\'app</b>: esci dalla navigazione anonima e riapri l\'indirizzo.';
+  }
+  toast('Salvataggi bloccati: sei in navigazione anonima?', true);
+  return false;
+}
+async function askPersistent(){
+  try{ if(navigator.storage && navigator.storage.persist && !await navigator.storage.persisted()) await navigator.storage.persist(); }catch(e){}
 }
 function loadState(){
   try{
@@ -490,6 +576,31 @@ async function renderData(){
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   el('iosNote').style.display = standalone ? 'none' : 'block';
   el('installBtn').style.display = (deferredPrompt && !standalone) ? 'inline-flex' : 'none';
+  renderSecurity();
+}
+
+/* quadro della sicurezza: quando ha salvato, copia automatica, backup da rifare */
+async function renderSecurity(){
+  const box = el('securityCard'); if(!box) return;
+  let saved = 0, exported = 0;
+  try{ saved = +(localStorage.getItem(LS_KEY+':save')||0); exported = +(localStorage.getItem(LS_KEY+':export')||0); }catch(e){}
+  const m = await readMirror();
+  const days = exported ? Math.floor((Date.now()-exported)/86400000) : null;
+  const fresco = days!==null && days<=14;
+  box.innerHTML = `<h3>Sicurezza dei dati <small>doppio archivio, locale</small></h3>
+    <div class="sec"><span>Salvataggio</span><b class="ok">automatico, a ogni modifica</b></div>
+    <div class="sec"><span>Ultimo salvataggio</span><b>${saved?fmtWhen(saved):'ancora nessuno'}</b></div>
+    <div class="sec"><span>Copia automatica</span><b class="${m&&m.items&&m.items.length?'ok':'warn'}">${
+      m&&m.items&&m.items.length ? fmtWhen(m.at)+' · '+qta(m.items.length,'oggetto','oggetti')+', '+qta((m.sales||[]).length,'vendita','vendite') : 'non ancora creata'}</b></div>
+    <div class="sec"><span>Backup esportato</span><b class="${fresco?'ok':'warn'}">${
+      exported ? (days===0?'oggi':days+' giorni fa') : 'mai'}</b></div>
+    <div class="tip" style="margin-top:12px">${fresco
+      ? '💡 iPhone può cancellare i dati delle app web lasciate chiuse a lungo: un backup ogni due settimane ti mette al sicuro.'
+      : '<b>⚠️ Backup vecchio o mai fatto.</b> Tocca ⬇ Esporta backup completo e conserva il file: è l\'unica copia che sopravvive a un iPhone perso o inizializzato.'}</div>
+    <div class="sec-acts">
+      <button class="btn btn-ghost" type="button" onclick="restoreMirror()">↺ Recupera copia automatica</button>
+      <button class="btn btn-ghost" type="button" onclick="exportData(true)">⬇ Esporta adesso</button>
+    </div>`;
 }
 
 function renderAll(){
@@ -823,7 +934,9 @@ async function exportData(withPhotos=true){
                     worlds:Object.keys(WORLDS), items:state.items, sales:state.sales, photos:withPhotos?photoMap:undefined };
   fileSave(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),
     `portafoglio-${today()}${withPhotos?'':'-senza-foto'}.json`);
+  try{ localStorage.setItem(LS_KEY+':export', String(Date.now())); }catch(e){}
   toast('Backup esportato ✓');
+  renderSecurity();
 }
 async function exportCSV(){
   const sep = ';';
@@ -883,8 +996,22 @@ function resetAll(){
   if(!confirm('Confermi davvero? Questa azione è irreversibile.')) return;
   state = { items:[], sales:[] };
   localStorage.removeItem(LS_KEY);
+  localStorage.removeItem(LS_KEY+':save');
+  lastSave = 0; updateSaveBadge();
   idbClear().then(()=>{ urlCache.clear(); }).catch(()=>{});
+  mirror();   // azzera anche la copia automatica: non verrà più proposta
   toast('Archivio svuotato'); go('dash');
+}
+async function restoreMirror(){
+  const m = await readMirror();
+  if(!m || !Array.isArray(m.items) || !m.items.length) return toast('Nessuna copia automatica disponibile', true);
+  const ok = confirm(`Recuperare la copia automatica del ${fmtWhen(m.at)}?\n` +
+    `${qta(m.items.length,'oggetto','oggetti')}, ${qta((m.sales||[]).length,'vendita','vendite')}.\n` +
+    `Sostituisce ciò che c'è adesso (${qta(state.items.length,'oggetto','oggetti')}, ${qta(state.sales.length,'vendita','vendite')}).`);
+  if(!ok) return;
+  state = { items:m.items, sales:Array.isArray(m.sales)?m.sales:[] };
+  saveState(); renderAll();
+  toast('Copia automatica ripristinata ✓');
 }
 
 /* ================= INSTALLAZIONE ================= */
@@ -903,9 +1030,12 @@ async function installApp(){
 /* ================= AVVIO ================= */
 function init(){
   state = loadState();
+  try{ lastSave = +(localStorage.getItem(LS_KEY+':save')||0); }catch(e){}
   if(!state.items.length){
     if(migrateV1()) setTimeout(()=>toast('Dati precedenti importati: verifica i prezzi ✓'), 900);
   }
+  storageGuard();
+  askPersistent();
   el('mvWorld').innerHTML = '<option value="">Tutti i macromondi</option>' + WK.map(w=>`<option value="${w}">${WORLDS[w].icon} ${WORLDS[w].label}</option>`).join('');
   ['pfSearch','openFrom','openTo','soldFrom','soldTo'].forEach(id=>el(id).addEventListener('input', renderPortfolio));
   ['mvSearch','mvType','mvWorld','mvFrom','mvTo'].forEach(id=>el(id).addEventListener('input', renderMoves));
@@ -924,5 +1054,12 @@ function init(){
     navigator.serviceWorker.register('sw.js').catch(()=>{});
   }
   window.addEventListener('focus', ()=>{ if(ui.page==='dash') renderAll(); });
+  // se i salvataggi sono bloccati, avvisa prima che chiuda tutto
+  window.addEventListener('beforeunload', e => {
+    if(!storageCheck()){ e.preventDefault(); e.returnValue = ''; }
+  });
+  updateSaveBadge();
+  setTimeout(()=>checkMirror(), 800);   // recupero copia automatica (solo se serve)
+  document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) updateSaveBadge(); });
 }
 init();

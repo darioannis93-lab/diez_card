@@ -30,10 +30,13 @@
     <button class="nav-btn" data-page="portfolio"><span class="ic">💼</span><span>Portafoglio</span></button>
     <button class="nav-btn" data-page="moves"><span class="ic">🧾</span><span>Movimenti</span></button>
     <button class="nav-btn" data-page="data"><span class="ic">⚙️</span><span>Dati e backup</span></button>
-    <div class="sidebar-foot">v2 · dati salvati<br>solo su questo dispositivo</div>
+    <div class="sidebar-foot">v2 · dati salvati solo su questo dispositivo<br><span id="saveBadge"></span></div>
   </aside>
 
   <main class="main">
+
+    <!-- avviso: salvataggi bloccati (navigazione anonima / dati sito disattivati) -->
+    <div class="warn-box" id="storageWarn" style="display:none"></div>
 
     <!-- ================= DASHBOARD ================= -->
     <section class="page active" id="page-dash">
@@ -116,8 +119,10 @@
 
     <!-- ================= DATI ================= -->
     <section class="page" id="page-data">
-      <div class="page-head"><div><h2>Dati e backup</h2><p>Tutto resta sul tuo dispositivo: nessun account, nessun server</p></div></div>
+      <div class="page-head"><div><h2>Dati e backup</h2><p>Sul tuo dispositivo: nessun account, nessun server · <span id="saveBadge2"></span></p></div></div>
       <div id="dataStats"></div>
+
+      <div class="card" id="securityCard"></div>
 
       <div class="install-box" id="iosNote">
         <b>📲 Installa questa app su iPhone</b>

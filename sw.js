@@ -1,7 +1,7 @@
 /* Service worker — Portafoglio Collezionismo
    Strategia: stale-while-revalidate. L'app apre subito (anche offline)
    e si aggiorna in background; la nuova versione è attiva al riavvio successivo. */
-const CACHE  = 'portafoglio-v2.0.0';
+const CACHE  = 'portafoglio-v2.1.0';
 const SHELL  = [
   './',
   './index.html',
@@ -10,7 +10,8 @@ const SHELL  = [
   './manifest.json',
   './icon-192.png',
   './icon-512.png',
-  './apple-touch-icon.png'
+  './apple-touch-icon.png',
+  './icon-maskable-512.png'
 ];
 
 self.addEventListener('install', e => {

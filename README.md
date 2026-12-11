@@ -105,12 +105,45 @@ il lotto venduto finisce nella scheda **Venduti**. A esaurimento la riga diventa
 Le foto vengono compresse (lato lungo 1280 px + miniatura 240 px, JPEG qualità 0.72)
 prima di essere salvate: circa 10–20 KB a foto.
 
+### Doppio archivio automatico
+
+Ogni modifica (nuovo oggetto, vendita, valore, foto, filtro salvato sui dati) passa da
+`saveState()`, che scrive **due volte**:
+
+1. `localStorage` → chiave `portafoglioApp_v2` (archivio principale);
+2. copia automatica in IndexedDB → DB `portafoglioFotoDB`, store `bkup` (record `auto`).
+
+In più viene registrata la data dell'ultimo salvataggio (`portafoglioApp_v2:save`, mostrata
+a video) e, all'avvio, `checkMirror()` confronta i due archivi: se il principale risulta
+vuoto o corrotto mentre la copia automatica contiene dei dati, **propone il recupero** con
+un messaggio che riporta data, numero di oggetti e vendite. Lo stesso pulsante è manuale
+in *Dati → Recupera copia automatica* (`restoreMirror()`).
+
+Sicurezza passiva aggiuntiva:
+
+- `storageGuard()` verifica all'avvio che il dispositivo possa davvero scrivere
+  (`localStorage` testabile): in **navigazione anonima** o con i dati dei siti disattivati
+  compare un banner rosso in alto e, prima di chiudere, un avviso via `beforeunload`.
+- `navigator.storage.persist()` viene richiesto all'avvio, per ridurre il rischio che iOS
+  liber spazio cancellando i dati dell'app.
+- *Dati → Sicurezza dei dati* mostra in tempo reale: stato del salvataggio, data dell'ultimo
+  salvataggio, età e contenuto della copia automatica, da quanto tempo non esporti un backup
+  (soglia: 14 giorni).
+- *Svuota archivio* azzera anche la copia automatica, così un azzeramento voluto non viene
+  "recuperato" al riavvio successivo.
+
+> Nota: la copia automatica protegge da svuotamenti accidentali e da `localStorage`
+> corrotto **nello stesso browser**. Non protegge da iPhone perso/inizializzato o da
+> WebKit che elimina tutto il sito: per quello serve il backup JSON esportato.
+
 ## 5. Backup
 
 - **Backup completo (JSON con foto)** → *Dati → Esporta*: è il file da conservare.
 - **Backup leggero (senza foto)** → comodo da mandarsi via email.
 - **CSV** → si apre con Excel / Numbers / Fogli Google (punto e virgola + BOM UTF-8).
 - **Ripristino** → *Dati → Importa backup*: sostituisce i dati attuali e reimporta le foto.
+- Dopo un esport riuscito viene registrata la data (`portafoglioApp_v2:export`), usata dalla
+  card *Sicurezza dei dati* per sollecitarti se il backup diventa vecchio.
 
 ## 6. File del progetto
 
